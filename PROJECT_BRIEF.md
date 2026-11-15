@@ -1,12 +1,10 @@
-# Track.Me: Project Brief
+# Track.Me: project brief
 
 *Handoff for new sessions*
 
-> **Source:** grilling session, 2026-11-14/15. Nothing has been built yet.
+> Source: grilling session, 2026-11-14/15. The Expo scaffold exists (see section 6). No features are built yet.
 >
-> ⚠️ **Rule: create or install nothing until the user says "go".** Ask before each phase.
-
----
+> Rule: create or install nothing until the user says "go", and ask before each phase.
 
 ## Contents
 
@@ -15,11 +13,12 @@
 3. [Decisions](#3-decisions-all-settled)
 4. [Draft database columns](#4-draft-database-columns)
 5. [Plan](#5-plan)
-6. [Environment facts](#6-environment-facts-checked-2026-11-14)
+6. [Environment facts](#6-environment-facts-checked-2026-11-15)
 7. [Open items](#7-open-items)
 8. [Risks](#8-risks)
-
----
+9. [Messaging concepts](#9-messaging-concepts-meshtastic)
+10. [Column roles](#10-column-roles)
+11. [Other facts to remember](#11-other-facts-to-remember)
 
 ## 1. What it is
 
@@ -27,30 +26,24 @@ Track.Me is an IoT hiker tracking system for dense Malaysian forest, built as a 
 
 | | |
 |---|---|
-| **University** | UPM |
-| **Supervisor** | Dr Shafinah Binti Kamarudin |
-| **Deadline** | Next month (Dec 2026). The user wants it done this month if possible. |
-| **Users** | Mobile app for **hikers** and the **base station** |
-| **Release** | Not public, so no store release |
+| University | UPM |
+| Supervisor | Dr Shafinah Binti Kamarudin |
+| Deadline | Next month (Dec 2026). The user wants it done this month if possible. |
+| Users | Mobile app for hikers and the base station |
+| Release | Not public, so no store release |
 
-**Reference files**
+Reference files:
 
 - Full proposal: `C:\Users\aidilqayyim\Downloads\FYP Proposal (10).pdf`
 - Extracted text (may be cleared): `C:\Users\aidilqayyim\.claude\projects\C--Users-aidilqayyim-track-me\857bdfbd-1b80-4dad-9e5b-851bf91552eb\tool-results\bi1n4d7yf.txt`
 
----
-
 ## 2. How it works
 
-- **Hiker device:** each hiker carries a **Heltec V4** (ESP32-S3, SX1262 LoRa, GNSS, Bluetooth 5, OLED) running **stock Meshtastic firmware**. No custom firmware.
-- **Phone to device:** the hiker's phone connects to their device over **Bluetooth**.
-- **Device to device:** devices pass positions over a **LoRa mesh** (multi-hop).
-- **Relay:** out-of-range hikers are relayed through other devices or a **relay station**. The relay is just a device and has **no app**.
-- **Base station:** a phone plus a device. It sees all hikers in real time over LoRa, with no internet.
-- **Internet:** **Wi-Fi/internet is only used to store data in Supabase.**
-- **Shared view:** hikers and base can both see their own and others' locations and can message over a channel.
+Each hiker carries a Heltec V4 (ESP32-S3, SX1262 LoRa, GNSS, Bluetooth 5, OLED) running stock Meshtastic firmware, with no custom firmware. The hiker's phone connects to that device over Bluetooth, and the devices pass positions to each other over a LoRa mesh (multi-hop). A hiker who is out of range is relayed through other devices or through a relay station, which is just a device with no app.
 
----
+The base station is a phone plus a device. It sees every hiker in real time over LoRa, without internet. Wi-Fi or internet is used only to store data in Supabase.
+
+Hikers and the base can all see their own and each other's locations, and can message over a channel.
 
 ## 3. Decisions (all settled)
 
@@ -58,120 +51,157 @@ Track.Me is an IoT hiker tracking system for dense Malaysian forest, built as a 
 
 | Topic | Decision |
 |---|---|
-| **Roles** | Two: `hiker` and `base`. Chosen in a setting during device pairing. Relay has no app. |
-| **Screens** | Pairing/Setup, Map, Nodes, Messages, Settings |
-| **Channel** | One shared private channel, shared by QR at pairing. |
-| **Signal-loss alert** | Setting during pairing, default **10 minutes**. Only the base is alerted (banner + local notification). Base has a manual **"Alert nearby hikers"** button that sends a channel message. |
-| **Position interval** | About 30 s, set by the user via Meshtastic tools. Out of v1 app scope. |
-| **Feature order** | Scaffold, Bluetooth pairing, live map, Supabase sync, signal-loss alert, messaging. Feature by feature, with a go before each. |
+| Roles | Two: `hiker` and `base`. Chosen in a setting during device pairing and stored on the device's `nodes` row. Relay has no app and no role. |
+| Screens | Pairing/Setup, Map, Nodes, Messages, Settings |
+| Channel | One shared private channel, shared by QR at pairing. |
+| Messaging model | Two conversation types only: direct messages (hiker to hiker, hiker to base, base to hiker) and the one shared private channel that every device joins at pairing. There are no extra group chats (removed 2026-11-15, because direct messages and the shared channel already cover it). |
+| Messaging design (Phase 6) | Quick-reply canned messages, SOS button, message types (chat, alert, SOS), per-message status (pending, sent, delivered, failed) with retry, chat shown only since pairing, rate limit and character cap. Free text stays available. |
+| Device reuse | Devices are fixed but different people use them, and a hike is a one-time trip. The phone saves its pairing time and shows only messages since then, so a new trip starts with an empty chat and old SOS or alerts never show. The base can browse all history. No `sessions` table (dropped 2026-11-15). |
+| Key rotation | No per-trip channel key rotation in v1. Listed as future work. |
+| Signal-loss alert | Setting during pairing, default 10 minutes. Only the base is alerted (banner + local notification). Base has a manual "Alert nearby hikers" button that sends a channel message. |
+| Position interval | About 30 s, set by the user via Meshtastic tools. Out of v1 app scope. |
+| Feature order | Scaffold, Bluetooth pairing, live map, Supabase sync, signal-loss alert, messaging. Feature by feature, with a go before each. |
 
 ### Technical
 
 | Topic | Decision |
 |---|---|
-| **Platform** | Android first, as an Expo **development build** (not Expo Go: BLE and map libs are native). iPhone later only if EAS + paid Apple account or a Mac is available. xtool was checked and won't build React Native. |
-| **Stack** | Expo + React Native, TypeScript, NativeWind (Tailwind), **Yarn classic 1.x**, Node 22 LTS, MapLibre, local SQLite cache |
-| **Firmware** | Meshtastic only (MeshCore out of scope) |
-| **Backend** | Supabase (Postgres, Storage). User creates the project and `.env` themselves. |
-| **Accounts** | None for now. Anon key, node ID is the identity. Open access is a known limitation to document. |
-| **Upload** | Any phone with internet uploads. Offline queue, dedupe by `(node_id, packet_id)`. |
-| **Maps** | OpenStreetMap data. Tiles from **PMTiles regional extracts** hosted in Supabase Storage (OSM's public tile server forbids bulk download). Downloaded once over internet at pairing time, with a big radius covering the trail, then offline. First map uses online tiles. |
-| **Testing** | Real Android phone over USB plus the real Heltec V4. **No emulator, no mock device.** |
+| Platform | Android first, as an Expo development build (not Expo Go: BLE and map libs are native). iPhone later only if EAS + paid Apple account or a Mac is available. xtool was checked and won't build React Native. |
+| Stack | Expo + React Native, TypeScript, NativeWind (Tailwind), Yarn classic 1.x, Node 22 LTS, MapLibre, local SQLite cache |
+| Firmware | Meshtastic only (MeshCore out of scope) |
+| Backend | Supabase (Postgres, Storage, Realtime). User creates the project and `.env` themselves. |
+| Accounts | None for now. Anon key, node ID is the identity. Open access is a known limitation to document. |
+| Upload | Any phone with internet uploads. Offline queue that follows section 7 of `DATABASE_SQL.md` (order, error handling). Dedupe keys: positions `(node_id, packet_id, recorded_at)`, messages `(sender_node_id, packet_id)`, alerts `(node_id, raised_at)`. |
+| Maps | OpenStreetMap data. Tiles from PMTiles regional extracts hosted in Supabase Storage (OSM's public tile server forbids bulk download). Downloaded once over internet at pairing time, with a big radius covering the trail, then offline. First map uses online tiles. |
+| Testing | Real Android phone over USB plus the real Heltec V4. No emulator, no mock device. |
 
 ### Identity
 
 | Item | Value |
 |---|---|
-| **App name** | Track.Me |
-| **Android package** | `com.trackme.app` |
-| **Git** | `git init` in `C:\Users\aidilqayyim\track.me` |
-| **Expo project** | In the root of that folder |
-
----
+| App name | Track.Me |
+| Android package | `com.trackme.app` |
+| Git | `git init` in `C:\Users\aidilqayyim\track.me` |
+| Expo project | In the root of that folder |
 
 ## 4. Draft database columns
 
-> ⚠️ The user will send an updated list. **Do NOT write SQL yet.**
+> The full SQL draft (tables, indexes, functions, triggers, views, RLS, realtime) is in `DATABASE_SQL.md`. The user ran it in their Supabase project on 2026-11-15. Its section 0 lists the choices it makes beyond this brief, which the user has accepted, so they are settled too.
+> Revised 2026-11-15: no `sessions` table. `role` is on `nodes`, and chats are filtered on the phone by pairing time.
+> Foreign key and delete rules below are settled. If the columns change, update both this section and `DATABASE_SQL.md`.
 
-### `nodes`
+### `nodes` (one row per physical device)
 
-| Column | Type / notes |
-|---|---|
-| `node_id` | text, **PK** (e.g. `!a1b2c3d4`) |
-| `node_num` | bigint |
-| `long_name` | |
-| `short_name` | |
-| `role` | `hiker` \| `base` |
-| `hw_model` | |
-| `battery_level` | int |
-| `last_heard_at` | timestamptz |
-| `created_at` | |
-| `updated_at` | |
+| Column | Type | Null? | Key / notes |
+|---|---|---|---|
+| `node_id` | text | no | PK, e.g. `!a1b2c3d4` |
+| `node_num` | bigint | no | numeric form of the ID |
+| `long_name` | text | yes | the name shown on the map and in chats |
+| `short_name` | text | yes | 4 characters |
+| `role` | text | yes | `hiker` or `base`, set at pairing; empty for relays |
+| `hw_model` | text | yes | e.g. Heltec V4 |
+| `battery_level` | int | yes | percent |
+| `last_heard_at` | timestamptz | yes | drives signal-loss alert |
+| `created_at` | timestamptz | no | default now |
+| `updated_at` | timestamptz | no | |
 
-### `positions`
+### `positions` (one row per received position)
 
-Unique `(node_id, packet_id)`.
+Unique `(node_id, packet_id, recorded_at)`. The GPS time is included because Meshtastic packet IDs are 32-bit and can repeat after a reboot.
 
-| Column | Type / notes |
-|---|---|
-| `id` | bigint, **PK** |
-| `node_id` | **FK** |
-| `packet_id` | bigint |
-| `latitude` | double |
-| `longitude` | double |
-| `altitude_m` | real |
-| `ground_speed` | real |
-| `satellites` | int |
-| `recorded_at` | GPS time |
-| `received_at` | |
-| `uploaded_by` | text |
-| `hop_count` | int |
-| `snr` | real |
-| `rssi` | int |
+| Column | Type | Null? | Key / notes |
+|---|---|---|---|
+| `id` | bigint | no | PK |
+| `node_id` | text | no | FK to `nodes` |
+| `packet_id` | bigint | no | Meshtastic packet ID |
+| `latitude` | double | no | |
+| `longitude` | double | no | |
+| `altitude_m` | real | yes | |
+| `ground_speed` | real | yes | |
+| `satellites` | int | yes | |
+| `recorded_at` | timestamptz | no | GPS time on the device |
+| `received_at` | timestamptz | no | when a phone got it; always sent by the app (no default) |
+| `uploaded_by` | text | yes | FK to `nodes` |
+| `hop_count` | int | yes | |
+| `snr` | real | yes | range testing |
+| `rssi` | int | yes | range testing |
 
-### `messages`
+### `messages` (one row per message)
 
 Unique `(sender_node_id, packet_id)`.
 
-| Column | Type / notes |
-|---|---|
-| `id` | bigint, **PK** |
-| `packet_id` | bigint |
-| `sender_node_id` | |
-| `to_node_id` | null = channel |
-| `channel_index` | int |
-| `text` | |
-| `sent_at` | |
-| `received_at` | |
-| `uploaded_by` | |
+| Column | Type | Null? | Key / notes |
+|---|---|---|---|
+| `id` | bigint | no | PK |
+| `packet_id` | bigint | no | |
+| `sender_node_id` | text | no | FK to `nodes` |
+| `to_node_id` | text | yes | FK to `nodes`; null = channel message |
+| `channel_index` | int | yes | for channel messages (0 = the shared channel) |
+| `message_type` | text | no | `chat`, `alert` or `sos` |
+| `text` | text | no | at most 237 bytes in the database; the app caps it at 200 |
+| `status` | text | yes | `pending`, `sent`, `delivered`, `failed` |
+| `sent_at` | timestamptz | no | |
+| `received_at` | timestamptz | yes | |
+| `uploaded_by` | text | yes | FK to `nodes` |
 
-### `alerts`
+### `alerts` (signal-loss events)
 
-| Column |
-|---|
-| `id` |
-| `node_id` |
-| `raised_at` |
-| `resolved_at` |
-| `threshold_minutes` |
-| `raised_by` |
+| Column | Type | Null? | Key / notes |
+|---|---|---|---|
+| `id` | bigint | no | PK |
+| `node_id` | text | no | FK to `nodes` (the silent node) |
+| `raised_at` | timestamptz | no | always sent by the app (no default) |
+| `resolved_at` | timestamptz | yes | may already be set on upload |
+| `threshold_minutes` | int | no | default 10 |
+| `raised_by` | text | yes | FK to `nodes` (the base) |
 
----
+Unique `(node_id, raised_at)`, so queue retries are ignored. The base usually raises and resolves alerts while offline, so an alert can be uploaded already resolved. Two bases may each raise their own alert.
+
+Never store a channel key in Supabase. With open anon access anyone could read it. The shared channel's key stays on the devices and in the pairing QR code.
+
+### Chat visibility (settled)
+
+- When a phone pairs with a device, the phone saves the pairing time locally. The Messages screen shows only messages newer than that time (`chat_for(node, since)` in `DATABASE_SQL.md`). `sent_at` is the sending phone's time, or the device's receive time for messages heard over LoRa.
+- Re-pairing resets the time, so every new trip starts with an empty chat, and old SOS or alert messages never show.
+- The base can still browse all history (`chat_for(node)` with no time).
+- This decides only what the screen shows. With open anon access every row is still readable, so it isn't security.
+- Dropped on 2026-11-15 as too complex for a one-time hike: `sessions` (per-trip check-in and check-out), `display_name`, `phone_id` in packets, and per-phone message receipts.
+
+### Foreign keys and delete rules (settled)
+
+| Child table | Column | Parent | On update | On delete |
+|---|---|---|---|---|
+| `positions` | `node_id` | `nodes.node_id` | CASCADE | RESTRICT |
+| `positions` | `uploaded_by` | `nodes.node_id` | CASCADE | RESTRICT |
+| `messages` | `sender_node_id` | `nodes.node_id` | CASCADE | RESTRICT |
+| `messages` | `to_node_id` | `nodes.node_id` | CASCADE | RESTRICT |
+| `messages` | `uploaded_by` | `nodes.node_id` | CASCADE | RESTRICT |
+| `alerts` | `node_id` | `nodes.node_id` | CASCADE | RESTRICT |
+| `alerts` | `raised_by` | `nodes.node_id` | CASCADE | RESTRICT |
+
+### Deleting a node = renaming it (settled)
+
+- A node is never really deleted. "Delete" renames `node_id` from `!a1b2c3d4` to `deleted_!a1b2c3d4`. `ON UPDATE CASCADE` carries the new ID into every table, including `uploaded_by`, `to_node_id` and `raised_by`.
+- A BEFORE DELETE trigger on `nodes` does the rename and cancels the real delete, so a plain `DELETE` can't destroy history. `ON DELETE RESTRICT` is the backstop.
+- If a node is deleted, re-registered under the same ID and deleted again, the second rename would collide, so add a numeric suffix only on collision.
+- A re-registered device gets a fresh `nodes` row under its original ID. Its old history stays under the `deleted_` ID.
+- The app hides `deleted_` nodes from the map and Nodes screen. The base's history view can still show them.
+- With open anon access, restrict delete permission in Supabase so the app can insert and read but not delete.
 
 ## 5. Plan
 
-> **Priority:** Phases 1 to 5 matter most. Phase 6 is the first to cut if time runs short.
+> Priority: Phases 1 to 5 matter most. Phase 6 is the first to cut if time runs short.
 
 | Phase | Name | Done when |
 |---|---|---|
-| 0 | Environment | — |
+| 0 | Environment | (none) |
 | 1 | Scaffold | The app opens with five empty screens |
 | 2 | Bluetooth | It pairs and shows device info |
-| 3 | Live map | Nodes update in real time |
+| 3 | Live map | Nodes update in real time (a second node is needed to see others) |
 | 4 | Supabase sync | Offline-collected positions appear in Supabase |
 | 5 | Signal-loss alert | Powering off a node triggers the alert and the message reaches the other phone |
 | 6 | Messaging | Two devices exchange messages over LoRa |
-| 7 | Testing and FYP evidence | — |
+| 7 | Testing and FYP evidence | (none) |
 
 ### Phase 0: Environment
 
@@ -189,8 +219,6 @@ Unique `(sender_node_id, packet_id)`.
 - Five placeholder screens
 - First dev build installed over USB
 
-✅ **Done when** the app opens with five empty screens.
-
 ### Phase 2: Bluetooth
 
 - Scan and connect to the Heltec V4
@@ -198,24 +226,18 @@ Unique `(sender_node_id, packet_id)`.
 - Pairing screen (role, threshold, channel QR)
 - Reconnect handling
 
-✅ **Done when** it pairs and shows device info.
-
 ### Phase 3: Live map
 
 - MapLibre with nodes heard
 - Nodes screen (status, battery, last heard)
 - Online tiles first, then PMTiles offline download
 
-✅ **Done when** nodes update in real time (a second node is needed to see others).
-
 ### Phase 4: Supabase sync
 
-- User sends final columns, then migration SQL (user runs it)
-- SQLite cache and upload queue
+- User runs `DATABASE_SQL.md` sections 1 to 6 and its section 8 test (done 2026-11-15)
+- SQLite cache and upload queue, following the rules in section 7 of `DATABASE_SQL.md`
 - Dedupe
 - Trail replay data
-
-✅ **Done when** offline-collected positions appear in Supabase.
 
 ### Phase 5: Signal-loss alert
 
@@ -224,15 +246,12 @@ Unique `(sender_node_id, packet_id)`.
 - `alerts` rows
 - "Alert nearby hikers" button
 
-✅ **Done when** powering off a node triggers the alert and the message reaches the other phone.
-
 ### Phase 6: Messaging
 
-- Channel send/receive
-- Delivery status
+- Shared channel send/receive and direct messages (hiker to hiker, hiker to base)
+- Quick replies, SOS button, message types, per-message status with retry
+- Rate limit and character cap
 - Sync via the same queue
-
-✅ **Done when** two devices exchange messages over LoRa.
 
 ### Phase 7: Testing and FYP evidence
 
@@ -243,32 +262,75 @@ Unique `(sender_node_id, packet_id)`.
 - Finish Settings
 - Write down known limitations (including open anon access)
 
----
+## 6. Environment facts (checked 2026-11-15)
 
-## 6. Environment facts (checked 2026-11-14)
+### Machine and tools
 
 | Item | State |
 |---|---|
-| **OS / shell** | Windows 11, PowerShell |
-| **Project folder** | `C:\Users\aidilqayyim\track.me` was **empty and not a git repo** |
-| **Node** | v25.9.0 (to be replaced by 22 LTS) |
-| **Yarn** | 1.22.22 |
-| **npm** | 11.12.1 |
-| **Java** | 17 (Microsoft OpenJDK) |
-| **git** | 2.54 |
-| **Android SDK** | `C:\Users\aidilqayyim\AppData\Local\Android\Sdk` (has platform-tools, build-tools, emulator). `ANDROID_HOME` is unset and `adb` is not on PATH. |
-| **Skills** | `~/.claude/skills` holds the Superpowers copies plus `grill-me` and `grilling`. The user wants Superpowers **kept**. Do not delete it. |
+| OS / shell | Windows 11, PowerShell (Git Bash also available) |
+| Node | v22.23.5 via fnm (set as fnm's default). Shells that don't load fnm, such as `powershell -NoProfile`, still get the system v25.9.0. There is no `.node-version` file in the repo. |
+| Yarn | 1.22.22 (classic), with `yarn.lock` in the repo |
+| Java | 17 (Microsoft OpenJDK) |
+| Android SDK | `C:\Users\aidilqayyim\AppData\Local\Android\Sdk`. `ANDROID_HOME` is set as a user environment variable, and `adb` is found in `platform-tools`. |
+| `.env` | Exists in the project root (created by the user, contents not read). Ignored by git. |
+| Native folders | `android/` and `ios/` don't exist yet. They are generated by `expo run:android` and ignored by git, so never edit them by hand. |
+| Skills | `~/.claude/skills` holds the Superpowers copies plus `grill-me` and `grilling`. The user wants Superpowers kept. Do not delete it. |
 
----
+### Repository
+
+| Item | State |
+|---|---|
+| Git | One commit, `014e038 first commit.` (2026-11-15) |
+| Uncommitted | `PROJECT_BRIEF.md` modified; `CLAUDE.md` and `DATABASE_SQL.md` not yet tracked |
+
+### Folder contents
+
+| Path | What it is |
+|---|---|
+| `package.json` | Expo 58, expo-router, expo-dev-client, NativeWind 4.2.7 with Tailwind 3.4, React 19.3, React Native 0.88.1, Reanimated 4.7, TypeScript 6.0. Scripts: `start` (`expo start --dev-client`), `android` (`expo run:android`), `ios`, `typecheck`. |
+| `app.json` | Name Track.Me, slug `track-me`, scheme `trackme`, Android package and iOS bundle ID `com.trackme.app`, expo-router plugin, typed routes, portrait, light mode |
+| `src/app/_layout.tsx` | Bottom tabs: Map (`index`), Nodes, Messages, Pairing, Settings |
+| `src/app/*.tsx` | The five screens, all placeholders built on `src/components/PlaceholderScreen.tsx` |
+| `src/global.css`, `tailwind.config.js`, `babel.config.js`, `metro.config.js`, `nativewind-env.d.ts` | NativeWind wiring |
+| `tsconfig.json` | Strict mode, `@/*` maps to `src/*` |
+| `assets/` | App icons and splash image |
+| `AGENTS.md` | Expo's general guide for coding agents |
+| `.claude/settings.json` | Enables the Expo plugin for Claude Code |
+| `.prettierrc` | Prettier config |
+| `PROJECT_BRIEF.md`, `CLAUDE.md`, `DATABASE_SQL.md` | Project docs |
+
+### Phase status (judged from the files only)
+
+| Phase | Status |
+|---|---|
+| 0, Environment | Done as far as files show: Node 22 through fnm, `ANDROID_HOME` set, `adb` available, git repo, `.env` present. Supabase project created and `DATABASE_SQL.md` run by the user (2026-11-15). Not verified: the phone appearing in `adb devices`. |
+| 1, Scaffold | Present: Expo project, NativeWind, dev client, five placeholder screens. Not verified: a development build installed and opening on the phone. |
+| 2 onward | Not started. No Bluetooth, map, SQLite or Supabase code or packages yet. |
+
+### Note: package command conflict
+
+`AGENTS.md` says to install packages with `npx expo install`, but this project uses Yarn only. Use `yarn expo install <package>` instead. It gives the same SDK-matched versions and installs with Yarn because `yarn.lock` is present.
 
 ## 7. Open items
 
-- [ ] User's updated database columns (pending).
-- [ ] Whether the user has a second Meshtastic node for testing the mesh, alerts and messaging (asked, unanswered).
-- [ ] Whether the user has access to a Mac or an Apple Developer account (only matters for iPhone).
-- [ ] Heltec V4 firmware version, to check before Phase 2.
+Done:
 
----
+- [x] The user has two Meshtastic devices, enough to test the mesh, alerts and messaging (one hiker, one base). More than two nodes, or a relay, can't be tested yet.
+- [x] The user has no Mac. Android only for now, and iPhone is out of scope.
+- [x] Database columns settled in section 4. `sessions` was added and then dropped (2026-11-15): `role` is on `nodes`, and chats are filtered on the phone by pairing time.
+- [x] Full SQL drafted in `DATABASE_SQL.md` (tables, indexes, functions, triggers, views, RLS, realtime, test script).
+- [x] The user created the Supabase project and `.env`, and ran everything in `DATABASE_SQL.md` in Supabase (2026-11-15). The section 8 test ended with "ALL TESTS PASSED".
+- [x] The user reviewed and accepted every choice in section 0 of `DATABASE_SQL.md` (2026-11-15).
+- [x] `CLAUDE.md` updated to point to `DATABASE_SQL.md` and to record the chat visibility rule and the `deleted_` rename as settled.
+- [x] Group chats removed entirely (no base-created channels, no `groups` tables). Messaging is direct messages plus the one shared channel.
+- [x] Section 6 (environment facts) rewritten from the current repo and folder contents.
+- [x] Code review of `DATABASE_SQL.md`, this brief and `CLAUDE.md` (2026-11-15). Every finding fixed: the `last_heard_at` bug in `upsert_node`, alerts in the offline queue (new dedupe key), a test script that reports pass or fail, upload queue rules, safer purge steps, and smaller items. See "Review fixes" in `DATABASE_SQL.md`.
+
+Still open:
+
+- [ ] Heltec V4 firmware version, to check before Phase 2.
+- [ ] Confirm the phone shows in `adb devices` and a development build opens on it (finishes Phases 0 and 1).
 
 ## 8. Risks
 
@@ -277,3 +339,92 @@ Unique `(sender_node_id, packet_id)`.
 - Map download size for a large trail radius
 - A single device limits mesh testing
 - The deadline is tight
+
+## 9. Messaging concepts (Meshtastic)
+
+A channel is a name plus a secret key. Every device with the same name and key is "in" that group. Messages on a channel are encrypted with its key. Devices without the key can relay the radio packet but cannot read it. A device holds up to 8 channels (0 is primary, 1 to 7 are secondary). Track.Me uses only channel 0.
+
+A direct message is addressed to one device's node ID. Recent Meshtastic versions encrypt it with the pair's own keys. It works between any two devices in the same mesh, with no shared group needed.
+
+| | Shared channel | Direct message |
+|---|---|---|
+| Who receives it | Every device with that channel's key | One chosen device |
+| Set up by | Sharing the channel (QR or link) | Nothing, just pick a node |
+| Typical use | Announcements, whole-party chat, alerts | One-to-one chat |
+
+In Track.Me, messages for everyone go on the primary channel (channel 0). This is the shared private channel, shared by QR at pairing, and it puts all devices in the same mesh. Messages for one person, hiker to hiker or hiker to base, are direct messages. Base-created group chats (secondary channels) were dropped, so channels 1 to 7 stay unused.
+
+Meshtastic messages are short (at most about 233 to 237 bytes depending on firmware, so the app caps text at 200 bytes) and LoRa bandwidth is tiny. The design therefore favors quick replies and short fixed messages over free chat.
+
+## 10. Column roles
+
+### `nodes` (one row per physical device)
+
+| Column | Role |
+|---|---|
+| `node_id` | Primary key. Meshtastic's device ID (like `!a1b2c3d4`), set by the hardware. Links every position and message to a device. |
+| `node_num` | The same ID as a number. Mesh packets use the number, so the app converts between the two. |
+| `long_name` | The device's full name, shown on the map, the node list and in chats. Rename the device in the Meshtastic app to change it. |
+| `short_name` | The 4-character name for tight spaces such as map markers. |
+| `role` | `hiker` or `base`, chosen at pairing. Decides who gets alerts and who sees "Alert nearby hikers". Empty for relay devices. |
+| `hw_model` | Hardware type (Heltec V4). Diagnostics and the test report only. |
+| `battery_level` | Latest battery percent. The base uses it to spot weak devices. |
+| `last_heard_at` | Last time anything was heard from the device. The signal-loss alert is computed from it. |
+| `created_at`, `updated_at` | When the row was first created and last changed. |
+
+### `positions` (one row per received position)
+
+| Column | Role |
+|---|---|
+| `id` | Primary key. A number the database assigns, so each row can be referred to on its own. |
+| `node_id` | Which device this position belongs to. Draws the device's marker and trail on the map. |
+| `packet_id` | Meshtastic's ID for the radio packet. Together with `node_id` and `recorded_at` it spots duplicates: two phones can hear the same packet, and the offline queue can retry, but the position is stored once. `recorded_at` is included because packet IDs can repeat after a reboot. |
+| `latitude`, `longitude` | Where the device was. The map marker and trail come from these. |
+| `altitude_m` | Height in metres. Useful on mountain trails and in the FYP report. |
+| `ground_speed` | How fast the device was moving. Helps tell walking from resting. |
+| `satellites` | How many GPS satellites the device saw. A low number means a less accurate fix, which matters under dense canopy. |
+| `recorded_at` | When the GPS fix was taken, by the device's clock. Orders the trail correctly even when packets arrive late through relays. |
+| `received_at` | When a phone actually received it. The gap from `recorded_at` shows mesh delay, and it feeds `last_heard_at`. |
+| `uploaded_by` | Which phone's device uploaded the row to Supabase. Shows who relayed data to the cloud. |
+| `hop_count` | How many devices relayed the packet. Shows how much the mesh helped reach out-of-range hikers. |
+| `snr`, `rssi` | Signal quality and strength when received. The main data for the LoRa range tests in Phase 7. |
+
+### `messages` (one row per message)
+
+| Column | Role |
+|---|---|
+| `id` | Primary key assigned by the database. |
+| `packet_id` | Meshtastic's packet ID. Together with `sender_node_id` it stops the same message being stored twice. |
+| `sender_node_id` | Which device sent it. The chat shows that device's name. |
+| `to_node_id` | Who a direct message is for. Empty means a channel message for everyone. |
+| `channel_index` | Which channel a channel message went on. Always 0, the shared channel, since there are no group chats. |
+| `message_type` | `chat`, `alert` (the base's "Alert nearby hikers") or `sos` (a hiker's emergency button). Alerts and SOS show as banners, not plain chat lines. |
+| `text` | The message itself. The database allows up to 237 bytes, Meshtastic's upper limit, and the app caps it at 200. |
+| `status` | `pending`, `sent`, `delivered` or `failed`, so the sender can see whether a message got through and retry. |
+| `sent_at` | When it was sent. Orders the chat, and the "since pairing" filter uses it to hide old trips. |
+| `received_at` | When a phone received it. Shows delivery delay and feeds `last_heard_at`. |
+| `uploaded_by` | Which phone's device uploaded the row to Supabase. |
+
+### `alerts` (one row per signal-loss event)
+
+| Column | Role |
+|---|---|
+| `id` | Primary key assigned by the database. |
+| `node_id` | The device that went silent. |
+| `raised_at` | When the base raised the alert, after the device was silent longer than the threshold. Always sent by the app. Together with `node_id` it stops queue retries being stored twice. |
+| `resolved_at` | When the alert was cleared, for example when the device is heard again. Empty means still open. It may already be set when the alert is uploaded, and deleting a node closes its open alerts. |
+| `threshold_minutes` | The silence limit in force at the time (default 10). Shows in the report why the alert fired. |
+| `raised_by` | Which base device raised it. Useful if more than one base is used. |
+
+### Chat visibility
+
+There is no per-person table. The phone remembers when it paired with its device and shows only messages since then, so a new trip starts with an empty chat. The base can browse all history. Hiding is only a filter while anon access is open (real protection needs Supabase Auth). The phone's local cache must apply the same pairing-time filter, because Meshtastic devices don't keep chat history.
+
+## 11. Other facts to remember
+
+- Emulator: Android emulators have no Bluetooth LE, so they can't pair with the Heltec V4. That is why testing is on a real phone only.
+- Test hardware: the user has two Meshtastic devices (one hiker, one base). Relay and multi-hop behavior can't be tested until a third device is available.
+- iPhone: no Mac, so Android only. Expo Go can't run this app. EAS cloud builds need a paid Apple account, and xtool doesn't build React Native.
+- Working style: answers by number in plain chat (earlier replies sent as shell commands errored), and "yes" accepts the recommendation.
+- Superpowers vs Grill-Me: Grill-Me is only the interview. Superpowers is the workflow skills for planning, test-first coding, debugging and review. Both are kept. Do not invoke Superpowers without a go.
+- Skills location: `~/.claude/skills` is shared across the desktop app and VS Code. A new session only knows what is in this file and `CLAUDE.md`.
