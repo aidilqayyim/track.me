@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { ChannelQr } from "@/components/ChannelQr";
+import { OfflineMapSection } from "@/components/OfflineMapSection";
 import { QrScanner } from "@/components/QrScanner";
 import { BLE_PERMISSION_TEXT, useDevice } from "@/context/DeviceContext";
 import {
@@ -268,6 +269,8 @@ export default function PairingScreen() {
           )}
           {channelMsg && <Text className="text-slate-700">{channelMsg}</Text>}
         </Section>
+
+        <OfflineMapSection />
 
         <Section title="Pairing">
           {pairing && (
