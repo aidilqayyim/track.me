@@ -53,7 +53,7 @@ Hikers and the base can all see their own and each other's locations, and can me
 |---|---|
 | Roles | Two: `hiker` and `base`. Chosen in a setting during device pairing and stored on the device's `nodes` row. Relay has no app and no role. |
 | Screens | Pairing/Setup, Map, Nodes, Messages, Settings |
-| Channel | One shared private channel, shared by QR at pairing. |
+| Channel | One shared private channel, shared by QR at pairing. The base app reads channel 0 and the LoRa config from its Heltec and shows them as a standard Meshtastic QR link. Hikers scan it in Track.Me, and the app writes it to their Heltec. If the base channel still uses the default public key, the base app offers "Make private channel" (random 256-bit key) first (settled 2026-11-24). |
 | Messaging model | Two conversation types only: direct messages (hiker to hiker, hiker to base, base to hiker) and the one shared private channel that every device joins at pairing. There are no extra group chats (removed 2026-11-15, because direct messages and the shared channel already cover it). |
 | Messaging design (Phase 6) | Quick-reply canned messages, SOS button, message types (chat, alert, SOS), per-message status (pending, sent, delivered, failed) with retry, chat shown only since pairing, rate limit and character cap. Free text stays available. |
 | Device reuse | Devices are fixed but different people use them, and a hike is a one-time trip. The phone saves its pairing time and shows only messages since then, so a new trip starts with an empty chat and old SOS or alerts never show. The base can browse all history. No `sessions` table (dropped 2026-11-15). |
@@ -225,6 +225,7 @@ Never store a channel key in Supabase. With open anon access anyone could read i
 - Read node info and firmware version
 - Pairing screen (role, threshold, channel QR)
 - Reconnect handling
+- Design detail (approved 2026-11-24): `docs/superpowers/specs/2026-11-24-phase2-bluetooth-design.md`. Libraries: `react-native-ble-plx`, `@meshtastic/protobufs`, `expo-camera`, `react-native-qrcode-svg`, `expo-sqlite` (key-value store for device, role, threshold, pairing time), `expo-crypto`. Threshold shown for base only. Reconnecting never resets the pairing time.
 
 ### Phase 3: Live map
 
@@ -309,7 +310,8 @@ Never store a channel key in Supabase. With open anon access anyone could read i
 |---|---|
 | 0, Environment | Done (2026-11-24): Node 22 through fnm, `ANDROID_HOME` set, git repo, `.env` present, Supabase project created and `DATABASE_SQL.md` run (2026-11-15), phone listed in `adb devices`. |
 | 1, Scaffold | Done (2026-11-24): Expo project, NativeWind, dev client, five placeholder screens. The development build installs over USB and opens on the phone. |
-| 2 onward | Not started. No Bluetooth, map, SQLite or Supabase code or packages yet. |
+| 2, Bluetooth | Done (2026-11-24) on branch `phase-2-bluetooth`: scan (checks Bluetooth is on), connect with PIN, device info, role and threshold, save and auto-reconnect, base channel QR and hiker scan-and-write (QR scan tested by the user). Battery is left open (see section 7). |
+| 3 onward | Not started. No map, SQLite cache or Supabase code yet. |
 
 ### Note: package command conflict
 
@@ -334,7 +336,8 @@ Done:
 
 Still open:
 
-- (none before Phase 2)
+- [ ] Battery on the Pairing screen stays "Reading…". The node list value in the config dump was stale, so the app uses only the device's own live telemetry (port 67), and those packets do arrive but haven't given a battery value yet. The user chose to skip this for now (2026-11-24).
+- [ ] Testing with one Android phone: show the base QR on another screen (`adb exec-out screencap -p > base-qr.png`) and scan it after Forget. For later phases, the second Heltec can be driven from the PC over USB with the Meshtastic web client.
 
 ## 8. Risks
 
