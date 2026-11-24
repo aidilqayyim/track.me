@@ -328,12 +328,13 @@ Done:
 - [x] `CLAUDE.md` updated to point to `DATABASE_SQL.md` and to record the chat visibility rule and the `deleted_` rename as settled.
 - [x] Group chats removed entirely (no base-created channels, no `groups` tables). Messaging is direct messages plus the one shared channel.
 - [x] Section 6 (environment facts) rewritten from the current repo and folder contents.
+- [x] Heltec V4 firmware version is Meshtastic 2.7.26 (checked 2026-11-24). Phase 2 targets this version's BLE API and protobufs.
 - [x] The phone shows in `adb devices`, and the development build installs over USB and opens with the five screens (2026-11-24). Phases 0 and 1 are done.
 - [x] Code review of `DATABASE_SQL.md`, this brief and `CLAUDE.md` (2026-11-15). Every finding fixed: the `last_heard_at` bug in `upsert_node`, alerts in the offline queue (new dedupe key), a test script that reports pass or fail, upload queue rules, safer purge steps, and smaller items. See "Review fixes" in `DATABASE_SQL.md`.
 
 Still open:
 
-- [ ] Heltec V4 firmware version, to check before Phase 2.
+- (none before Phase 2)
 
 ## 8. Risks
 
