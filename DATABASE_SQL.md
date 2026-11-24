@@ -656,3 +656,20 @@ commit;
 ```
 
 Replace `deleted_!test0001` with the node you're purging.
+
+## 10. Storage: offline maps (added 2026-11-24, Phase 3)
+
+Run this once in the SQL editor. It's new, so it doesn't clash with sections 1 to 6.
+
+A public bucket `maps` holds the offline map files (PMTiles extract, style, fonts, sprites) under one folder per area, for example `upm/`. Public means anyone can **read** a file by its URL, which the app needs in order to download without an account. There's no insert, update or delete policy for `anon` or `authenticated`, so the app can't change the bucket. Only you upload, through the dashboard.
+
+```sql
+insert into storage.buckets (id, name, public, file_size_limit)
+values ('maps', 'maps', true, 52428800)  -- 50 MB per file
+on conflict (id) do nothing;
+```
+
+Rules:
+
+- Map data only. Never put a channel key, the channel QR or personal data here.
+- The app reads `maps/<area>/manifest.json`, then every file it lists. Upload the whole area folder with the same relative paths.

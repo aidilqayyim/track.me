@@ -1,6 +1,7 @@
 // Owns the Bluetooth connection to the paired Heltec, the saved pairing and reconnects.
 import { create } from "@bufbuild/protobuf";
 import { Admin, Channel, Config } from "@meshtastic/protobufs";
+import type { Mesh } from "@meshtastic/protobufs";
 import {
   createContext,
   useCallback,
@@ -35,6 +36,8 @@ type DeviceContextValue = {
   savePairingSettings(role: Role, thresholdMinutes: number): Promise<void>;
   forget(): Promise<void>;
   writeChannel(channel0: Channel.ChannelSettings, lora: Config.Config_LoRaConfig): Promise<void>;
+  /** Every FromRadio message from the connected device. Returns an unsubscribe function. */
+  subscribe(fn: (msg: Mesh.FromRadio) => void): () => void;
 };
 
 const DeviceContext = createContext<DeviceContextValue | null>(null);
@@ -68,6 +71,7 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
   const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const expectRebootUntil = useRef(0);
   const configWaiter = useRef<{ id: number; resolve(): void } | null>(null);
+  const listeners = useRef(new Set<(msg: Mesh.FromRadio) => void>());
   const connectRef = useRef<(deviceId: string) => Promise<void>>(async () => {});
 
   const setInfoBoth = (next: DeviceInfo) => {
@@ -110,6 +114,7 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
         const link = await MeshtasticLink.connect(deviceId, {
           onFromRadio: (msg) => {
             if (gen !== genRef.current) return;
+            for (const fn of listeners.current) fn(msg);
             const next = applyFromRadio(infoRef.current, msg);
             setInfoBoth(next);
             const w = configWaiter.current;
@@ -249,9 +254,16 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
     [connect],
   );
 
+  const subscribe = useCallback((fn: (msg: Mesh.FromRadio) => void) => {
+    listeners.current.add(fn);
+    return () => {
+      listeners.current.delete(fn);
+    };
+  }, []);
+
   const value = useMemo(
-    () => ({ status, error, info, pairing, connect, savePairingSettings, forget, writeChannel }),
-    [status, error, info, pairing, connect, savePairingSettings, forget, writeChannel],
+    () => ({ status, error, info, pairing, connect, savePairingSettings, forget, writeChannel, subscribe }),
+    [status, error, info, pairing, connect, savePairingSettings, forget, writeChannel, subscribe],
   );
   return <DeviceContext.Provider value={value}>{children}</DeviceContext.Provider>;
 }
