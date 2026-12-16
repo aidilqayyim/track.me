@@ -1,3 +1,4 @@
+import { Linking, Platform } from "react-native";
 import { Button } from "@/components/ui/Button";
 import { Card, Hint, Row, Screen } from "@/components/ui/layout";
 import { Text } from "@/components/ui/Text";
@@ -33,10 +34,28 @@ function SyncCard() {
   );
 }
 
+function BackgroundCard() {
+  if (Platform.OS !== "android") return null;
+  return (
+    <Card title="Background">
+      <Text className="text-sm text-ink">
+        While a device is paired, Track.Me keeps running when you leave the app or lock the screen. A
+        "Track.Me is running" notification shows while it does.
+      </Text>
+      <Hint>
+        Swiping Track.Me away from recent apps stops it. On Vivo and Oppo phones, set Battery to "Allow
+        background activity" or "Unrestricted" in the app's settings.
+      </Hint>
+      <Button label="Open app settings" tone="plain" onPress={() => void Linking.openSettings()} />
+    </Card>
+  );
+}
+
 export default function SettingsScreen() {
   return (
     <Screen title="Settings">
       <SyncCard />
+      <BackgroundCard />
     </Screen>
   );
 }

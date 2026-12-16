@@ -4,6 +4,7 @@ import { create, toBinary } from "@bufbuild/protobuf";
 import { Mesh, Portnums, Telemetry } from "@meshtastic/protobufs";
 import {
   applyNodeUpdate,
+  deviceOfMessage,
   formatAgo,
   formatCoords,
   nodeStatus,
@@ -147,4 +148,19 @@ test("positionLogLine falls back to now and handles midnight and noon", () => {
 test("positionLogLine ignores no-fix positions and other packets", () => {
   assert.equal(positionLogLine(packet(0x1, Portnums.PortNum.POSITION_APP, pos(0, 0)), NOW), null);
   assert.equal(positionLogLine(packet(0x1, Portnums.PortNum.TELEMETRY_APP, pos(3, 101)), NOW), null);
+});
+
+const myInfo = (num: number) => from({ case: "myInfo", value: create(Mesh.MyNodeInfoSchema, { myNodeNum: num }) });
+
+test("deviceOfMessage reads the connected device's node number from myInfo", () => {
+  assert.equal(deviceOfMessage(myInfo(0xf66fa0ac)), 0xf66fa0ac);
+  assert.equal(deviceOfMessage(packet(5, Portnums.PortNum.POSITION_APP, pos(3, 101))), undefined);
+});
+
+test("a reconnect to the same device keeps every dot, even when the device re-sends a node without a position", () => {
+  let t = applyNodeUpdate({}, packet(0xf66fa0ac, Portnums.PortNum.POSITION_APP, pos(3.0, 101.7), NOW), NOW);
+  // After a power-off the Heltec re-sends itself with no GPS fix yet.
+  t = applyNodeUpdate(t, from({ case: "nodeInfo", value: create(Mesh.NodeInfoSchema, { num: 0xf66fa0ac }) }), NOW + 60);
+  assert.ok(Math.abs((t[0xf66fa0ac].lat ?? 0) - 3.0) < 1e-6);
+  assert.ok(Math.abs((t[0xf66fa0ac].lon ?? 0) - 101.7) < 1e-6);
 });

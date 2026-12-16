@@ -38,6 +38,11 @@ function userPatch(u: Mesh.User | undefined): Partial<MeshNode> {
   return u ? { longName: u.longName, shortName: u.shortName } : {};
 }
 
+/** The connected device's own node number, from the myInfo message it sends first on connect. */
+export function deviceOfMessage(msg: Mesh.FromRadio): number | undefined {
+  return msg.payloadVariant.case === "myInfo" ? msg.payloadVariant.value.myNodeNum : undefined;
+}
+
 export function applyNodeUpdate(table: NodeTable, msg: Mesh.FromRadio, nowSec: number): NodeTable {
   const v = msg.payloadVariant;
   if (v.case === "nodeInfo") {

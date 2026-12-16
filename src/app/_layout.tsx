@@ -5,6 +5,7 @@ import { Tabs } from "expo-router/js-tabs";
 import { StatusBar } from "expo-status-bar";
 import { useRef, type ComponentRef } from "react";
 import { View } from "react-native";
+import { BackgroundKeeper } from "@/components/BackgroundKeeper";
 import { ConnectionBanner } from "@/components/ConnectionBanner";
 import { TabBar } from "@/components/TabBar";
 import { DeviceProvider } from "@/context/DeviceContext";
@@ -24,6 +25,7 @@ export default function RootLayout() {
         <NodesProvider>
           <PositionRequestProvider>
             <StatusBar style="dark" />
+            <BackgroundKeeper />
             <ConnectionBanner />
             <View style={{ flex: 1 }}>
               <BlurTargetView ref={blurTarget} style={{ flex: 1 }}>

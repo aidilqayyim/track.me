@@ -59,7 +59,7 @@ Hikers and the base can all see their own and each other's locations, and can me
 | Device reuse | Devices are fixed but different people use them, and a hike is a one-time trip. The phone saves its pairing time and shows only messages since then, so a new trip starts with an empty chat and old SOS or alerts never show. The base can browse all history. No `sessions` table (dropped 2026-11-15). |
 | Key rotation | No per-trip channel key rotation in v1. Listed as future work. |
 | Signal-loss alert | Setting during pairing, default 10 minutes. Only the base is alerted (banner + local notification). Base has a manual "Alert nearby hikers" button that sends a channel message. |
-| Position interval | About 30 s, set by the user via Meshtastic tools. Out of v1 app scope. |
+| Position interval | 60 s with smart position on, set by the user via Meshtastic tools (confirmed 2026-12-16; not the 15 min firmware default). Out of v1 app scope. With a 10-minute signal-loss limit, that is about 10 missed broadcasts, matching the 1/10 to 10/10 log. |
 | Feature order | Scaffold, Bluetooth pairing, live map, Supabase sync, signal-loss alert, messaging. Feature by feature, with a go before each. |
 
 ### Technical
@@ -276,6 +276,10 @@ Never store a channel key in Supabase. With open anon access anyone could read i
   - **5a (built and committed 2026-12-16):** a legend button on the Map (tap a node to centre on it and open its card), Request position in the node's info card, and the Log button with an empty "No alerts yet" card. Together with the interface restyle and the 50 km Liberty offline map. Everything else moved to 5b (user, 2026-12-16).
   - **5b (moved from 5a, 2026-12-16):** keeping the app running in the background, the signal-loss alert on the base (siren, dialog over any tab, notification, clearing when heard again), "Alert hikers" with the hiker-side siren and dialog, `alerts` rows, `alert` message rows (and the message upload they need), and the Log entries: newest first, a line for each silent node at 1/10, 5/10 and 10/10 minutes (counting up live, ending in "alert raised"), "heard again" lines, emergencies, "Alert hikers" sends and "I'm coming" replies. Tapping a line centres on the node. The base sees everything. Hikers see the alerts they received and their own emergency sends. Saved on the phone, showing only entries since pairing. Logging the hiker's own location broadcasts (sent or not heard) was considered and dropped by the user (2026-12-16): the phone only gets its own fix from the Heltec's broadcast, so it can't confirm delivery without changing how positions are sent.
   - **5b (as before):** the emergency button, the "Are you OK?" check, delivery confirmation and "I'm coming", `sos` message rows. Phase 6 no longer needs its own SOS button.
+  - **5b steps (user, 2026-12-16), each tested on the phones before the next:** 5b-1 background running; 5b-2 signal-loss alert, Log entries and `alerts` rows; 5b-3 "Alert hikers" and the message upload; 5b-4 emergency button with "I'm safe", "I'm coming" and `sos` rows; 5b-5 the "Are you OK?" check.
+  - **5b-1 background running (built 2026-12-16, phone-tested 2026-12-17):** an Android foreground service (`react-native-background-actions`, type "connectedDevice", no time limit) runs while a device is paired, so the Bluetooth link, sync and the app's timers keep going with the screen off or the app in the background. Notification "Track.Me is running" with the connection state; tapping it opens the app. Starts only while the app is open (Android 12+ rule) and again whenever the app comes back to the front; stops when the device is forgotten. Notification permission is asked once connected. `plugins/withBackgroundService.js` adds the service type and permissions so `prebuild --clean` keeps them. Settings has a Background card with "Open app settings" for the Vivo/Oppo battery setting. Swiping the app away from recent apps is expected to stop it (limitation 34).
+  - **5b-1 phone test (2026-12-17):** notification and permission prompt on both phones; base phone locked 15 minutes with the hiker phone offline, and Supabase shows the hiker's positions uploaded by the base every 60 s throughout, no gap; last heard current on unlock; notification shows Reconnecting/Connected when the base Heltec is switched off and on; forgetting the device removes it. Swiping the app away removes the notification (tracking stops) and reopening brings it back, as expected.
+  - **Dots kept across reconnects (user chose option 1, 2026-12-17):** after the base Heltec was switched off and on, its own dot was missing until its GPS found a fix again, because the app cleared the node list on every reconnect. Now the list is cleared only when a different device answers (its node number in `myInfo`); on a reconnect to the same Heltec every dot stays at its last known position (phone-tested 2026-12-17). Auto-requesting positions on reconnect (option 2) was not built; revisit only if dots still go missing.
 
 ### Phase 6: Messaging
 
@@ -307,7 +311,7 @@ Never store a channel key in Supabase. With open anon access anyone could read i
 | Ninja (2026-11-24) | The user replaced the SDK's `cmake\3.22.1\bin\ninja.exe` with ninja 1.12.1 (original kept as `ninja.exe.bak`). Ninja 1.10 failed on object paths over 260 characters (`react-native-safe-area-context` codegen) even with Windows long paths enabled. A fresh SDK or CMake install brings the old ninja back. |
 | Phone | Shows in `adb devices` as `6107cf07`. |
 | Offline map tools (2026-11-24) | Outside the repo: `C:\Users\aidilqayyim\tools\pmtiles\pmtiles.exe` (go-pmtiles 1.31.2), `C:\Users\aidilqayyim\tools\maps\gen\` (style generator with `@protomaps/basemaps` 5.7.2: `make-style.mjs`, `ranges.mjs`), and `C:\Users\aidilqayyim\tools\maps\upm\` (the files uploaded to `maps/upm/`). A new area: `pmtiles extract https://build.protomaps.com/<YYYYMMDD>.pmtiles <area>.pmtiles --bbox=... --maxzoom=15`, then the style, the same fonts and sprites, and a new `manifest.json`. Glyph ranges: include all 256 per font, because partial sets caused "Failed to load glyph range" errors. |
-| Running the dev build | The only run command (decided 2026-12-12), phone on USB, in PowerShell: `adb reverse tcp:8081 tcp:8081; yarn expo start --dev-client --localhost --android`. It forwards the phone's port 8081 to the PC over USB, starts Metro and opens the app by itself. Run the whole line again after every replug. Over the network the phone could not reach Metro on the PC. |
+| Running the dev build | The only run command (changed 2026-12-16), phones on USB, in PowerShell: `adb devices \| Select-String "\tdevice$" \| ForEach-Object { adb -s ($_ -split "\t")[0] reverse tcp:8081 tcp:8081 }; yarn expo start --dev-client --localhost --android`. It forwards port 8081 to the PC over USB on every connected phone (plain `adb reverse` fails with two phones attached), starts Metro and opens the app by itself. Run the whole line again after every replug. (The backslashes before the pipes are only for this table; type plain pipes in PowerShell.) Over the network the phone could not reach Metro on the PC. |
 | `.env` | Exists in the project root (created by the user, contents not read). Ignored by git. |
 | Native folders | `android/` was generated by `expo run:android` on 2026-11-24 (no `ios/`). Native folders are ignored by git, so never edit them by hand. |
 | Skills | `~/.claude/skills` holds the Superpowers copies plus `grill-me` and `grilling`. The user wants Superpowers kept. Do not delete it. |
@@ -344,7 +348,7 @@ Never store a channel key in Supabase. With open anon access anyone could read i
 | 2, Bluetooth | Done (2026-11-24) on branch `phase-2-bluetooth`: scan (checks Bluetooth is on), connect with PIN, device info, role and threshold, save and auto-reconnect, base channel QR and hiker scan-and-write (QR scan tested by the user). Battery is left open (see section 7). |
 | 3, Live map | Done (2026-11-24): live node dots (you, online, silent) fed over Bluetooth, tap for name, coordinates, last heard and battery; Nodes screen; online OpenFreeMap tiles with a plain-background fallback when offline; UPM offline map (PMTiles + style + all font ranges + sprites, 774 files, 13.2 MB) downloaded from Supabase Storage on the Pairing screen and working in airplane mode. `pmtiles://` with local files works on the phone. |
 | 4, Supabase sync | Done (2026-12-16): SQLite cache and upload queue (nodes through `upsert_node`, then positions with dedupe), sync status and Upload now on the Settings screen (the button reads "No internet" when offline). Tested on the phones by the user: positions queue while offline, upload when back online, no duplicates in Supabase. |
-| 5 onward | Not started. |
+| 5, Alerts | 5a done and committed (2026-12-16). 5b-1 background running built (2026-12-16) and phone-tested (2026-12-17). |
 
 ### Note: package command conflict
 
@@ -379,7 +383,7 @@ Still open:
 
 ## 8. Risks
 
-- Real-time vs battery at 30 s intervals
+- Real-time vs battery at 60 s intervals
 - Meshtastic BLE protocol versions
 - Map download size for a large trail radius
 - A single device limits mesh testing

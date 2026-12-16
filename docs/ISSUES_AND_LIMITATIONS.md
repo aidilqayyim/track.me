@@ -43,6 +43,8 @@ Last updated: 2026-12-16.
 | 38 | Offline map | Map tiles refused with "Trust anchor for certification path not found" | Worked around |
 | 39 | Interface | Tab bar glass showed no blur | Fixed (to check on the phone) |
 | 40 | Offline map | Offline map changed to a MapLibre offline pack of the Liberty style | Built (to check on the phone) |
+| 41 | Background | App paused in the background: timers stopped and Android could close it | Fixed (phone-tested 2026-12-17) |
+| 42 | Map | Own Heltec's dot missing after it was switched off and on | Fixed (phone-tested 2026-12-17) |
 | 28–36 | Design | Known limitations of the system | Limitation |
 
 ## Environment and tooling
@@ -199,10 +201,23 @@ Found in a review of `DATABASE_SQL.md` before it was run in Supabase. All were f
 
 ## Interface
 
+### 42. Own Heltec's dot missing after a reconnect
+- **Cause (2026-12-17):** the app emptied its node list on every reconnect and rebuilt it from what the Heltec re-sent. After a power-off the Heltec has no GPS fix yet, so its own entry came back without a position and its dot stayed off the map until the GPS found a fix and broadcast.
+- **Fix:** the list is emptied only when a different device answers (its node number in `myInfo`, which comes first on connect). On a reconnect to the same Heltec every dot stays at its last known position; entries re-sent without a position don't wipe the one already known.
+- **Status:** fixed. Phone test 2026-12-17: the base Heltec's dot stays on the map through a power-off and reconnect. (A first try seemed to fail because the app hadn't reloaded the new code.)
+
 ### 39. Tab bar glass showed no blur
 - **Cause:** the blur was too weak (intensity 20 gives a radius of 5 on Android), two white layers on top hid it, and the glass may have linked to the screens behind it before they existed, in which case it never blurs.
 - **Fix:** intensity 80 with a reduction factor of 3 (radius about 27), one light veil only (the "default" tint, about 35% white), and the glass appears one frame after the screens so it can find them. The map draws as a TextureView so it can be blurred.
 - **Status:** fixed in code, to be checked on the phones.
+
+## Background
+
+### 41. App paused in the background
+- **Cause:** Android pauses a React Native app's timers once it leaves the screen, so the sync interval and the "last heard" tick stopped (Bluetooth data still arrived), and the phone could close the app after a while. Phase 5b's signal-loss alert needs both to keep running.
+- **Fix (2026-12-16, step 5b-1):** a foreground service from `react-native-background-actions`, running while a device is paired, with a "Track.Me is running" notification showing the connection state. Its service type is "connectedDevice" (a Bluetooth link, no time limit; "dataSync" stops after 6 hours on Android 15+). The library has no Expo plugin, so `plugins/withBackgroundService.js` adds the service type and permissions to the manifest. Android 12+ only lets it start while the app is open, so it starts when the app is opened and again each time the app comes back to the front.
+- **First run crashed (2026-12-16):** "Neither user … nor current process has android.permission.WAKE_LOCK". React Native's `HeadlessJsTaskService`, which the library's service extends, takes a wake lock when it starts. `WAKE_LOCK` had been left out because the library's own code doesn't use it. Added to the plugin.
+- **Status:** fixed. Phone test 2026-12-17: base phone locked 15 minutes, hiker positions uploaded every 60 s throughout. Swiping the app away stops it, as expected (limitation 34).
 
 ## Process
 
@@ -226,6 +241,6 @@ Found in a review of `DATABASE_SQL.md` before it was run in Supabase. All were f
 31. **Two devices for testing.** One hiker and one base. Relays and multi-hop behaviour can't be tested until a third device is available.
 32. **Short messages.** Meshtastic payloads are at most about 233–237 bytes depending on firmware, so the app caps text at 200 bytes, and LoRa bandwidth is very small.
 33. **Upload only in Phase 4.** Phones upload to Supabase but don't download other phones' data. The map shows what the phone's own Heltec hears.
-34. **Background running not yet tested.** Whether the base phone keeps receiving with its screen off or the app in the background hasn't been tested. Phase 5 needs it, because the base must keep watching for silent hikers.
+34. **Background running has limits.** A foreground service keeps the app running with the screen off or the app in the background (issue 41). Swiping Track.Me away from recent apps stops it (confirmed 2026-12-17; reopening starts it again), because the Bluetooth link lives in the app's screens. Vivo and Oppo phones may still close it unless battery use is set to "Allow background activity" or "Unrestricted".
 35. **Meshtastic version dependence.** The app targets firmware 2.7.26's Bluetooth API and protobufs. Issue 15 shows a UUID mismatch can break it silently, so other firmware versions need re-checking.
 36. **Offline map coverage.** Only UPM Serdang is prepared. The actual test trail needs its own extract once the trail and radius are known, and a large radius means a large download.
