@@ -1386,6 +1386,59 @@
   resolved "https://registry.yarnpkg.com/@sinclair/typebox/-/typebox-0.27.12.tgz#0cacd3cff047a32936b1ace47ea7c86eaab60a7f"
   integrity sha512-hhyNJ+nbR6ZR7pToHvllEFun9TL0sbL+tk/ON75lo+Xas054uez98qRbsuNt7MBCyZKK4+8Yli/OAGZhmfBZ/g==
 
+"@supabase/auth-js@2.119.2":
+  version "2.119.2"
+  resolved "https://registry.yarnpkg.com/@supabase/auth-js/-/auth-js-2.119.2.tgz#4c0467100baae7ad7ca1d79281387900cd0f2ca9"
+  integrity sha512-zWi7pGT6XIMWG0Ja5Unvsv9ixwgLTq/pnWNzGVwVXlr/onraf3v4VwepCFSlxGrvNyKRmhn7O6e4CHF1TJg73Q==
+  dependencies:
+    tslib "2.8.1"
+
+"@supabase/functions-js@2.119.2":
+  version "2.119.2"
+  resolved "https://registry.yarnpkg.com/@supabase/functions-js/-/functions-js-2.119.2.tgz#e6837e7f1ee5bbdbdd21481ec7bb3f796a97dc96"
+  integrity sha512-0pmNQRKahGbezgUV2m02l7j4t0Wdl7KMNNMWGCMe76beA7e1IfTPihtNssqWWw1IjqMDi0axoqLiDPzcdbPuGw==
+  dependencies:
+    tslib "2.8.1"
+
+"@supabase/phoenix@0.4.5":
+  version "0.4.5"
+  resolved "https://registry.yarnpkg.com/@supabase/phoenix/-/phoenix-0.4.5.tgz#28f6a0dc020f53f171899b9c6021eecfe2a112d1"
+  integrity sha512-aAn9H9ovVyeApKy11OWOrrOGq8DV68yWeH4ud2lN9fzn4aO8Zb5GLL9m1pUg9nLqIcT+ZDfAcsZe0E/nqdv2lw==
+
+"@supabase/postgrest-js@2.119.2":
+  version "2.119.2"
+  resolved "https://registry.yarnpkg.com/@supabase/postgrest-js/-/postgrest-js-2.119.2.tgz#3b9381f869186bab3ec34dc3e129e4d1e855b0b9"
+  integrity sha512-Q5RIy5wD79jArQSID06JXqS9F+bKLcTr81Yz7hwk2qkMX4fWMru4HLvG3UvoY0FlQzjcjXqVba7+6GeaItq6UQ==
+  dependencies:
+    tslib "2.8.1"
+
+"@supabase/realtime-js@2.119.2":
+  version "2.119.2"
+  resolved "https://registry.yarnpkg.com/@supabase/realtime-js/-/realtime-js-2.119.2.tgz#d6f19f35730482b34c142e39798da566a9a19aaf"
+  integrity sha512-1xHRbZ8RgKq8Qn50uNJMnBdkuzK35GQTo1hx2+bC3QvCxbzXnFkbmq2ZyT9xSjOCuLBfD5ve3ZKxJcbWefL3ow==
+  dependencies:
+    "@supabase/phoenix" "0.4.5"
+    tslib "2.8.1"
+
+"@supabase/storage-js@2.119.2":
+  version "2.119.2"
+  resolved "https://registry.yarnpkg.com/@supabase/storage-js/-/storage-js-2.119.2.tgz#a501bb5eddbf6a3e2d7233cf52680054b6b3670d"
+  integrity sha512-dbzPuYKYc3/HGz+cRXAK45zR5FWMEH6lr2Is13ZOExhOBCM3F0iO96Z9VuhlLA64vPLeSQP24O/jesWg1QY6fw==
+  dependencies:
+    iceberg-js "^0.8.1"
+    tslib "2.8.1"
+
+"@supabase/supabase-js@^2.119.2":
+  version "2.119.2"
+  resolved "https://registry.yarnpkg.com/@supabase/supabase-js/-/supabase-js-2.119.2.tgz#c67eb4c1053a3327936ef6c0ce8d2b85984f2e95"
+  integrity sha512-4HvF4G2DwdqjmwPBpz9RHnXWfdK0wSkw4yBhxe64CdeF8gdxsTF9WZuHFuNWtQnHllq71ZDyAghr4Q8nC0m/NA==
+  dependencies:
+    "@supabase/auth-js" "2.119.2"
+    "@supabase/functions-js" "2.119.2"
+    "@supabase/postgrest-js" "2.119.2"
+    "@supabase/realtime-js" "2.119.2"
+    "@supabase/storage-js" "2.119.2"
+
 "@turf/distance@7.4.0", "@turf/distance@^7.4.0":
   version "7.4.0"
   resolved "https://registry.yarnpkg.com/@turf/distance/-/distance-7.4.0.tgz#7ddbc863f6e510749b60f02780f3c96fb8d2db06"
@@ -2397,6 +2450,11 @@ expo-modules-macros@0.33.0:
     "@expo/modules-macros-win32-arm64" "0.33.0"
     "@expo/modules-macros-win32-x64" "0.33.0"
 
+expo-network@~58.0.5:
+  version "58.0.5"
+  resolved "https://registry.yarnpkg.com/expo-network/-/expo-network-58.0.5.tgz#c85cad80e6a871ce489a22cdc27b46f134ed38f3"
+  integrity sha512-/0F4WsFgJK9/wBzVd8ai/tUHpOROG3dbI4Azu89PQZnC7uohmm7/ruwK5VaTBumPh3hBMANXnww3WFAaMA1gOA==
+
 expo-router@~58.0.31:
   version "58.0.31"
   resolved "https://registry.yarnpkg.com/expo-router/-/expo-router-58.0.31.tgz#f56c31a9ef7b2439f84f1c15afd10a74026740e4"
@@ -2692,6 +2750,11 @@ https-proxy-agent@^7.0.5:
   dependencies:
     agent-base "^7.1.2"
     debug "4"
+
+iceberg-js@^0.8.1:
+  version "0.8.1"
+  resolved "https://registry.yarnpkg.com/iceberg-js/-/iceberg-js-0.8.1.tgz#47d893468293a010385e1c70123f29d0fc1d9912"
+  integrity sha512-1dhVQZXhcHje7798IVM+xoo/1ZdVfzOMIc8/rgVSijRK38EDqOJoGula9N/8ZI5RD8QTxNQtK/Gozpr+qUqRRA==
 
 ignore@^5.3.1:
   version "5.3.2"
@@ -4554,6 +4617,11 @@ ts-interface-checker@^0.1.9:
   version "0.1.13"
   resolved "https://registry.yarnpkg.com/ts-interface-checker/-/ts-interface-checker-0.1.13.tgz#784fd3d679722bc103b1b4b8030bcddb5db2a699"
   integrity sha512-Y/arvbn+rrz3JCKl9C4kVNfTfSm2/mEp5FSz5EsZSANGPSlQrpRI5M4PKF+mJnE52jOO90PnPSc3Ur3bTQw0gA==
+
+tslib@2.8.1:
+  version "2.8.1"
+  resolved "https://registry.yarnpkg.com/tslib/-/tslib-2.8.1.tgz#612efe4ed235d567e8aba5f2a5fab70280ade83f"
+  integrity sha512-oJFu94HQb+KVduSUQL7wnpmqnfmLsOA/nAh6b6EH0wCEoK0/mPeXU6c3wKDV83MkOuHPRHtSXKKU99IBazS/2w==
 
 tslib@^2.8.1:
   version "2.9.1"

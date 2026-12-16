@@ -1,0 +1,128 @@
+// Local SQLite cache. Its tables mirror Supabase `nodes` and `positions`, and each row
+// carries its upload state, so the cache is both the position history and the upload queue.
+import { openDatabaseAsync, type SQLiteDatabase } from "expo-sqlite";
+import type { CacheWrite, NodePatch } from "@/lib/sync/rows";
+import { INSERT_POSITION, MIGRATIONS, WRITE_NODE, nodeParams, positionParams } from "@/lib/sync/schema";
+import { createSerial } from "@/lib/sync/serial";
+import type { LocalNode, LocalPosition, SyncStore } from "@/lib/sync/uploader";
+
+export type SyncCounts = { pending: number; done: number; parked: number };
+
+export interface SyncDb extends SyncStore {
+  /** True if the stored node changed. */
+  writeNode(p: NodePatch): Promise<boolean>;
+  /** True if anything new was stored. */
+  writeCache(w: CacheWrite): Promise<boolean>;
+  positionCounts(): Promise<SyncCounts>;
+}
+
+type Runner = Pick<SQLiteDatabase, "runAsync">;
+
+type NodeDbRow = {
+  node_id: string;
+  node_num: number;
+  long_name: string | null;
+  short_name: string | null;
+  role: string | null;
+  hw_model: string | null;
+  battery_level: number | null;
+  last_heard_at: string | null;
+  changed: number;
+};
+
+function toLocalNode(r: NodeDbRow): LocalNode {
+  const n: LocalNode = { nodeId: r.node_id, nodeNum: r.node_num, changed: r.changed };
+  if (r.long_name !== null) n.longName = r.long_name;
+  if (r.short_name !== null) n.shortName = r.short_name;
+  if (r.role === "hiker" || r.role === "base") n.role = r.role;
+  if (r.hw_model !== null) n.hwModel = r.hw_model;
+  if (r.battery_level !== null) n.batteryLevel = r.battery_level;
+  if (r.last_heard_at !== null) n.lastHeardAt = r.last_heard_at;
+  return n;
+}
+
+async function runWriteNode(db: Runner, p: NodePatch): Promise<boolean> {
+  return (await db.runAsync(WRITE_NODE, nodeParams(p))).changes > 0;
+}
+
+const placeholders = (n: number) => Array(n).fill("?").join(", ");
+
+export async function openSyncDb(): Promise<SyncDb> {
+  const db = await openDatabaseAsync("trackme.db");
+  await db.execAsync("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
+  const v = (await db.getFirstAsync<{ user_version: number }>("PRAGMA user_version"))?.user_version ?? 0;
+  for (let i = v; i < MIGRATIONS.length; i++) {
+    await db.withTransactionAsync(async () => {
+      await db.execAsync(MIGRATIONS[i]);
+      await db.execAsync(`PRAGMA user_version = ${i + 1}`);
+    });
+  }
+
+  // Every write goes through one queue on one connection, so cache writes and the
+  // uploader's marks can never collide (a collision could drop a heard position).
+  const write = createSerial();
+
+  return {
+    writeNode: (p) => write(() => runWriteNode(db, p)),
+
+    writeCache: (w) =>
+      write(async () => {
+        if (!w.node && !w.position) return false;
+        let changed = false;
+        await db.withTransactionAsync(async () => {
+          if (w.node && (await runWriteNode(db, w.node))) changed = true;
+          if (w.position && (await db.runAsync(INSERT_POSITION, positionParams(w.position))).changes > 0) {
+            changed = true;
+          }
+        });
+        return changed;
+      }),
+
+    async positionCounts() {
+      const rows = await db.getAllAsync<{ sync: string; n: number }>(
+        "SELECT sync, count(*) AS n FROM positions GROUP BY sync",
+      );
+      const counts: SyncCounts = { pending: 0, done: 0, parked: 0 };
+      for (const r of rows) {
+        if (r.sync === "pending" || r.sync === "done" || r.sync === "parked") counts[r.sync] = r.n;
+      }
+      return counts;
+    },
+
+    async pendingNodes() {
+      const rows = await db.getAllAsync<NodeDbRow>("SELECT * FROM nodes WHERE sync = 'pending'");
+      return rows.map(toLocalNode);
+    },
+
+    async getNode(nodeId) {
+      const r = await db.getFirstAsync<NodeDbRow>("SELECT * FROM nodes WHERE node_id = ?", [nodeId]);
+      return r ? toLocalNode(r) : null;
+    },
+
+    async markNodeDone(nodeId, changed) {
+      await write(() =>
+        db.runAsync("UPDATE nodes SET sync = 'done' WHERE node_id = ? AND changed = ?", [nodeId, changed]),
+      );
+    },
+
+    async pendingPositions(limit) {
+      return db.getAllAsync<LocalPosition>(
+        `SELECT id, node_id, packet_id, latitude, longitude, altitude_m, ground_speed, satellites,
+                recorded_at, received_at, hop_count, snr, rssi
+           FROM positions WHERE sync = 'pending' ORDER BY id LIMIT ?`,
+        [limit],
+      );
+    },
+
+    async markPositionsDone(ids) {
+      if (ids.length === 0) return;
+      await write(() =>
+        db.runAsync(`UPDATE positions SET sync = 'done' WHERE id IN (${placeholders(ids.length)})`, ids),
+      );
+    },
+
+    async parkPosition(id, error) {
+      await write(() => db.runAsync("UPDATE positions SET sync = 'parked', error = ? WHERE id = ?", [error, id]));
+    },
+  };
+}

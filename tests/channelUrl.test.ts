@@ -61,3 +61,14 @@ test("makePrivateChannel names the channel TrackMe and needs a 32 byte key", () 
   assert.deepEqual(ch.psk, key(32));
   assert.throws(() => makePrivateChannel(key(31)));
 });
+
+test("makePrivateChannel shares full-precision positions (32 bits)", () => {
+  const ch = makePrivateChannel(key(32));
+  assert.equal(ch.moduleSettings?.positionPrecision, 32);
+});
+
+test("the QR link carries the private channel's position precision", () => {
+  const parsed = parseChannelUrl(buildChannelUrl(makePrivateChannel(key(32)), lora));
+  assert.ok(parsed);
+  assert.equal(parsed.channel0.moduleSettings?.positionPrecision, 32);
+});

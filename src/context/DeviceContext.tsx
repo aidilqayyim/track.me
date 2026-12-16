@@ -36,6 +36,8 @@ type DeviceContextValue = {
   savePairingSettings(role: Role, thresholdMinutes: number): Promise<void>;
   forget(): Promise<void>;
   writeChannel(channel0: Channel.ChannelSettings, lora: Config.Config_LoRaConfig): Promise<void>;
+  /** Sends a ready-made ToRadio message to the mesh. Throws when the device isn't ready. */
+  sendToMesh(bytes: Uint8Array): Promise<void>;
   /** Every FromRadio message from the connected device. Returns an unsubscribe function. */
   subscribe(fn: (msg: Mesh.FromRadio) => void): () => void;
 };
@@ -254,6 +256,14 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
     [connect],
   );
 
+  const statusRef = useRef<DeviceStatus>("idle");
+  statusRef.current = status;
+  const sendToMesh = useCallback(async (bytes: Uint8Array) => {
+    const link = linkRef.current;
+    if (!link || statusRef.current !== "ready") throw new Error("Connect to your device first");
+    await link.sendToRadio(bytes);
+  }, []);
+
   const subscribe = useCallback((fn: (msg: Mesh.FromRadio) => void) => {
     listeners.current.add(fn);
     return () => {
@@ -262,8 +272,8 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo(
-    () => ({ status, error, info, pairing, connect, savePairingSettings, forget, writeChannel, subscribe }),
-    [status, error, info, pairing, connect, savePairingSettings, forget, writeChannel, subscribe],
+    () => ({ status, error, info, pairing, connect, savePairingSettings, forget, writeChannel, sendToMesh, subscribe }),
+    [status, error, info, pairing, connect, savePairingSettings, forget, writeChannel, sendToMesh, subscribe],
   );
   return <DeviceContext.Provider value={value}>{children}</DeviceContext.Provider>;
 }

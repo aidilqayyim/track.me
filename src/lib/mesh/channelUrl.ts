@@ -7,6 +7,7 @@ import type { Config } from "@meshtastic/protobufs";
 
 const URL_BASE = "https://meshtastic.org/e/";
 const PRIVATE_CHANNEL_NAME = "TrackMe";
+const FULL_POSITION_PRECISION = 32;
 
 function toBase64Url(bytes: Uint8Array): string {
   let s = "";
@@ -53,5 +54,10 @@ export function isPrivatePsk(psk: Uint8Array | undefined): boolean {
 
 export function makePrivateChannel(randomKey: Uint8Array): Channel.ChannelSettings {
   if (randomKey.length !== 32) throw new Error("Private channel key must be 32 bytes");
-  return create(Channel.ChannelSettingsSchema, { name: PRIVATE_CHANNEL_NAME, psk: randomKey });
+  return create(Channel.ChannelSettingsSchema, {
+    name: PRIVATE_CHANNEL_NAME,
+    psk: randomKey,
+    // Exact positions over LoRa. Unset means 0, which shares no position on the channel.
+    moduleSettings: { positionPrecision: FULL_POSITION_PRECISION },
+  });
 }

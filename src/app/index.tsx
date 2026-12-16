@@ -3,14 +3,16 @@ import {
   GeoJSONSource,
   Layer,
   Map,
+  Marker,
   type CameraRef,
   type StyleSpecification,
 } from "@maplibre/maplibre-react-native";
 import { useFocusEffect } from "expo-router";
-import { useCallback, useMemo, useRef, useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ActivityIndicator, Pressable, Text, View } from "react-native";
 import { NodeCallout, STATUS_COLOR } from "@/components/NodeCallout";
 import { useNodes } from "@/context/NodesContext";
+import { usePositionRequest, type ActiveRequest } from "@/context/PositionRequestContext";
 import { nodeStatus } from "@/lib/mesh/nodes";
 import { loadOfflineStyle } from "@/lib/offlineMap";
 
@@ -71,6 +73,23 @@ export default function MapScreen() {
     [nodes, myNodeNum, nowSec, thresholdMinutes],
   );
 
+  // Request position: centre on the node when a request starts, and on its new fix when it succeeds.
+  const { active } = usePositionRequest();
+  const requested = active ? nodes.find((n) => n.nodeNum === active.nodeNum) : undefined;
+  const requestedLngLat: [number, number] | null = active?.fix
+    ? [active.fix.lon, active.fix.lat]
+    : requested?.lat !== undefined && requested.lon !== undefined
+      ? [requested.lon, requested.lat]
+      : null;
+  const centredFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!active || !requestedLngLat) return;
+    const key = `${active.seq}:${active.phase === "success" ? "success" : "start"}`;
+    if (centredFor.current === key) return;
+    centredFor.current = key;
+    cameraRef.current?.easeTo({ center: requestedLngLat, zoom: 16, duration: 600 });
+  }, [active, requestedLngLat]);
+
   const selectedNode = nodes.find((n) => n.nodeNum === selected);
   const me = nodes.find((n) => n.nodeNum === myNodeNum);
 
@@ -122,7 +141,19 @@ export default function MapScreen() {
             />
           )}
         </GeoJSONSource>
+        {active && requestedLngLat && (
+          <Marker id="position-request" lngLat={requestedLngLat} anchor="bottom" offset={[0, -14]}>
+            <RequestStatus phase={active.phase} />
+          </Marker>
+        )}
       </Map>
+
+      {/* Node with no known position: show the request status at the top instead. */}
+      {active && !requestedLngLat && (
+        <View className="absolute left-4 right-4 top-28 items-center">
+          <RequestStatus phase={active.phase} />
+        </View>
+      )}
 
       <View className="absolute right-4 top-14 gap-2">
         <Pressable onPress={centreOnMe} className="rounded-full bg-white px-4 py-2 shadow">
@@ -158,6 +189,30 @@ export default function MapScreen() {
           />
         </View>
       )}
+    </View>
+  );
+}
+
+const PHASE_LOOK: Record<ActiveRequest["phase"], { icon: string; text: string; color: string }> = {
+  pending: { icon: "", text: "Requesting…", color: "#0f172a" },
+  success: { icon: "✓", text: "Location updated!", color: "#16a34a" },
+  error: { icon: "✕", text: "Error", color: "#dc2626" },
+};
+
+function RequestStatus({ phase }: { phase: ActiveRequest["phase"] }) {
+  const look = PHASE_LOOK[phase];
+  return (
+    <View className="flex-row items-center gap-2 rounded-full bg-white px-3 py-1.5 shadow">
+      {phase === "pending" ? (
+        <ActivityIndicator size="small" color="#2563eb" />
+      ) : (
+        <Text style={{ color: look.color }} className="text-lg font-bold">
+          {look.icon}
+        </Text>
+      )}
+      <Text style={{ color: look.color }} className="font-semibold">
+        {look.text}
+      </Text>
     </View>
   );
 }

@@ -1,0 +1,90 @@
+// SQL for the local cache. Plain strings and parameter lists, so Node's test runner can
+// check them against node:sqlite.
+import type { NodePatch, PositionRow } from "@/lib/sync/rows";
+
+/** Migration N sets PRAGMA user_version to N + 1. Phases 5 and 6 append their tables. */
+export const MIGRATIONS = [
+  `
+  CREATE TABLE nodes (
+    node_id TEXT PRIMARY KEY, node_num INTEGER NOT NULL,
+    long_name TEXT, short_name TEXT, role TEXT, hw_model TEXT,
+    battery_level INTEGER, last_heard_at TEXT,
+    sync TEXT NOT NULL DEFAULT 'pending', changed INTEGER NOT NULL DEFAULT 1
+  );
+  CREATE TABLE positions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    node_id TEXT NOT NULL, packet_id INTEGER NOT NULL,
+    latitude REAL NOT NULL, longitude REAL NOT NULL,
+    altitude_m REAL, ground_speed REAL, satellites INTEGER,
+    recorded_at TEXT NOT NULL, received_at TEXT NOT NULL,
+    hop_count INTEGER, snr REAL, rssi INTEGER,
+    sync TEXT NOT NULL DEFAULT 'pending', error TEXT,
+    UNIQUE (node_id, packet_id, recorded_at)
+  );
+  CREATE INDEX positions_sync ON positions (sync, id);
+  CREATE INDEX nodes_sync ON nodes (sync);
+  `,
+];
+
+// Merges like upsert_node: a missing value keeps the stored one, last_heard_at only moves
+// forward, and the row is touched (and marked pending) only when something really changes.
+export const WRITE_NODE = `
+INSERT INTO nodes (node_id, node_num, long_name, short_name, role, hw_model, battery_level, last_heard_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT (node_id) DO UPDATE SET
+  node_num      = excluded.node_num,
+  long_name     = coalesce(excluded.long_name,     nodes.long_name),
+  short_name    = coalesce(excluded.short_name,    nodes.short_name),
+  role          = coalesce(excluded.role,          nodes.role),
+  hw_model      = coalesce(excluded.hw_model,      nodes.hw_model),
+  battery_level = coalesce(excluded.battery_level, nodes.battery_level),
+  last_heard_at = CASE
+    WHEN excluded.last_heard_at IS NULL THEN nodes.last_heard_at
+    WHEN nodes.last_heard_at IS NULL OR excluded.last_heard_at > nodes.last_heard_at THEN excluded.last_heard_at
+    ELSE nodes.last_heard_at END,
+  sync    = 'pending',
+  changed = nodes.changed + 1
+WHERE excluded.node_num IS NOT nodes.node_num
+   OR (excluded.long_name     IS NOT NULL AND excluded.long_name     IS NOT nodes.long_name)
+   OR (excluded.short_name    IS NOT NULL AND excluded.short_name    IS NOT nodes.short_name)
+   OR (excluded.role          IS NOT NULL AND excluded.role          IS NOT nodes.role)
+   OR (excluded.hw_model      IS NOT NULL AND excluded.hw_model      IS NOT nodes.hw_model)
+   OR (excluded.battery_level IS NOT NULL AND excluded.battery_level IS NOT nodes.battery_level)
+   OR (excluded.last_heard_at IS NOT NULL
+       AND (nodes.last_heard_at IS NULL OR excluded.last_heard_at > nodes.last_heard_at))
+`;
+
+export const INSERT_POSITION = `
+INSERT OR IGNORE INTO positions
+  (node_id, packet_id, latitude, longitude, altitude_m, ground_speed, satellites,
+   recorded_at, received_at, hop_count, snr, rssi)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+`;
+
+export type SqlValue = string | number | null;
+
+export const nodeParams = (p: NodePatch): SqlValue[] => [
+  p.nodeId,
+  p.nodeNum,
+  p.longName ?? null,
+  p.shortName ?? null,
+  p.role ?? null,
+  p.hwModel ?? null,
+  p.batteryLevel ?? null,
+  p.lastHeardAt ?? null,
+];
+
+export const positionParams = (p: PositionRow): SqlValue[] => [
+  p.node_id,
+  p.packet_id,
+  p.latitude,
+  p.longitude,
+  p.altitude_m,
+  p.ground_speed,
+  p.satellites,
+  p.recorded_at,
+  p.received_at,
+  p.hop_count,
+  p.snr,
+  p.rssi,
+];

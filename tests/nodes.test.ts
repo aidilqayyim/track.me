@@ -7,6 +7,7 @@ import {
   formatAgo,
   formatCoords,
   nodeStatus,
+  positionLogLine,
   type NodeTable,
 } from "../src/lib/mesh/nodes.ts";
 
@@ -118,4 +119,32 @@ test("formatAgo", () => {
   assert.equal(formatAgo(NOW - 60, NOW), "1 min ago");
   assert.equal(formatAgo(NOW - 3599, NOW), "59 min ago");
   assert.equal(formatAgo(NOW - 7200, NOW), "2 h ago");
+});
+
+test("positionLogLine shows device ID, coordinates and a 12-hour clock time", () => {
+  const rx = Math.floor(new Date(2026, 11, 16, 15, 47, 30).getTime() / 1000);
+  const msg = from({
+    case: "packet",
+    value: create(Mesh.MeshPacketSchema, {
+      from: 0xa35af074,
+      rxTime: rx,
+      payloadVariant: {
+        case: "decoded",
+        value: create(Mesh.DataSchema, { portnum: Portnums.PortNum.POSITION_APP, payload: pos(2.9922226, 101.7176808) }),
+      },
+    }),
+  });
+  assert.equal(positionLogLine(msg, NOW), "!a35af074  2.99222, 101.71768  3:47 pm");
+});
+
+test("positionLogLine falls back to now and handles midnight and noon", () => {
+  const midnight = Math.floor(new Date(2026, 11, 16, 0, 5).getTime() / 1000);
+  const noon = Math.floor(new Date(2026, 11, 16, 12, 0).getTime() / 1000);
+  assert.equal(positionLogLine(packet(0x1, Portnums.PortNum.POSITION_APP, pos(3, 101)), midnight), "!00000001  3.00000, 101.00000  12:05 am");
+  assert.equal(positionLogLine(packet(0x1, Portnums.PortNum.POSITION_APP, pos(3, 101)), noon), "!00000001  3.00000, 101.00000  12:00 pm");
+});
+
+test("positionLogLine ignores no-fix positions and other packets", () => {
+  assert.equal(positionLogLine(packet(0x1, Portnums.PortNum.POSITION_APP, pos(0, 0)), NOW), null);
+  assert.equal(positionLogLine(packet(0x1, Portnums.PortNum.TELEMETRY_APP, pos(3, 101)), NOW), null);
 });

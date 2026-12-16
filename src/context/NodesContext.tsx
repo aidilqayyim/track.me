@@ -1,7 +1,7 @@
 // Live node table built from the connected device's messages. Memory only (SQLite is Phase 4).
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useDevice } from "@/context/DeviceContext";
-import { applyNodeUpdate, type MeshNode, type NodeTable } from "@/lib/mesh/nodes";
+import { applyNodeUpdate, positionLogLine, type MeshNode, type NodeTable } from "@/lib/mesh/nodes";
 
 const DEFAULT_THRESHOLD = 10;
 const TICK_MS = 30000;
@@ -26,6 +26,9 @@ export function NodesProvider({ children }: { children: ReactNode }) {
   useEffect(
     () =>
       subscribe((msg) => {
+        // Live positions in the Metro terminal: device ID, coordinates, time.
+        const line = positionLogLine(msg, nowSeconds());
+        if (line) console.log(line);
         const next = applyNodeUpdate(tableRef.current, msg, nowSeconds());
         if (next !== tableRef.current) {
           tableRef.current = next;

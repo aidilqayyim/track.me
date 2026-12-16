@@ -1,0 +1,203 @@
+# Track.Me: issues and limitations log
+
+Every problem met while building Track.Me, how it was found, what caused it and how it was handled, plus the known limitations of the system. It is a record for the FYP report.
+
+Last updated: 2026-12-16.
+
+**Sources.** `PROJECT_BRIEF.md`, `DATABASE_SQL.md`, the phase designs and plans in `docs/superpowers/`, the git history, and working notes from earlier sessions. Earlier sessions only left their conclusions in these files, so entries before 2026-12-12 give the cause and fix as recorded there, with less detail on how they were found.
+
+**Status values.** Fixed: solved and checked. Fixed, to confirm: solved in code, still to be checked on the phones. Worked around: avoided, not solved. Open: not solved yet. Limitation: accepted as part of the design.
+
+## Summary
+
+| # | Area | Issue | Status |
+|---|---|---|---|
+| 1 | Environment | Wrong Node.js version in shells without fnm | Worked around |
+| 2 | Environment | Android build failed on long file paths (ninja 1.10) | Worked around |
+| 3 | Environment | Expo docs say `npx`, project uses Yarn only | Worked around |
+| 4 | Environment | Phone couldn't reach the Metro server over Wi-Fi | Worked around |
+| 5 | Environment | `yarn android` errored on the phone, and the app had to be opened by hand | Worked around |
+| 6 | Environment | Two phones on one PC: `adb reverse` and opening the app | Worked around |
+| 7 | Database | `upsert_node` made silent hikers look "just heard" | Fixed |
+| 8 | Database | Alerts failed in the offline queue | Fixed |
+| 9 | Database | Message status lost on duplicate uploads | Fixed |
+| 10 | Database | Test script showed no result | Fixed |
+| 11 | Database | Purge steps deleted other hikers' data | Fixed |
+| 12 | Database | One bad row blocked a whole upload batch | Fixed |
+| 13 | Database | Smaller review findings | Fixed |
+| 14 | Bluetooth | Battery stays "Reading…" on the Pairing screen | Open |
+| 15 | Bluetooth | Wrong FromNum UUID: no live updates after connecting | Fixed |
+| 16 | Bluetooth | A Heltec talks to one app at a time | Limitation |
+| 17 | Mesh | Positions rounded by about 3 km on the default channel | Fixed |
+| 18 | Mesh | TrackMe channel had position sharing "Off" | Worked around, cause open |
+| 19 | Mesh | Stale positions from the device's saved node list | Limitation |
+| 20 | Mesh | GPS fix lost after each Heltec reboot | Limitation |
+| 21 | Mesh | Default 15-minute position interval vs 10-minute alert | Open (Phase 5) |
+| 22 | Map | `pmtiles://` support not documented by MapLibre | Fixed (tested) |
+| 23 | Map | "Failed to load glyph range" in the offline map | Fixed |
+| 24 | Map | No internet and no offline map: error on screen | Limitation |
+| 25 | Process | Template folder deleted by mistake | Fixed (restored) |
+| 26 | Process | Extras added beyond the brief in Phase 1 | Fixed |
+| 27 | Process | Replies sent as shell commands errored | Worked around |
+| 28–36 | Design | Known limitations of the system | Limitation |
+
+## Environment and tooling
+
+### 1. Wrong Node.js version in shells without fnm
+- **Symptom:** builds or scripts failed in odd ways in some terminals.
+- **Cause:** the project uses Node 22 LTS through fnm, but any shell that doesn't load fnm (for example `powershell -NoProfile`) gets the system's Node v25.9.0.
+- **Handling:** check `node -v` before building. Run `fnm use 22` if it shows v25. Written into `CLAUDE.md`.
+- **Status:** worked around.
+
+### 2. Android build failed on long file paths
+- **Symptom:** the first native build failed in the `react-native-safe-area-context` code generation step.
+- **Cause:** ninja 1.10, shipped with the Android SDK's CMake 3.22.1, can't handle object paths over 260 characters, even with Windows long paths enabled.
+- **Handling:** the SDK's `cmake\3.22.1\bin\ninja.exe` was replaced with ninja 1.12.1, keeping the original as `ninja.exe.bak`. A fresh SDK or CMake install brings the old ninja back, so the swap has to be repeated.
+- **Status:** worked around (2026-11-24).
+
+### 3. Expo instructions use `npx`, the project uses Yarn only
+- **Cause:** `AGENTS.md` (Expo's guide) says to install packages with `npx expo install`, while the project rule is Yarn classic only.
+- **Handling:** use `yarn expo install <package>`. It gives the same SDK-matched versions and installs with Yarn.
+- **Status:** worked around.
+
+### 4. Phone couldn't reach Metro over Wi-Fi
+- **Symptom:** the development build on the phone couldn't load the app's code from the PC over the network.
+- **Cause:** the phone could not reach Metro (the JavaScript server on the PC) over Wi-Fi. The exact network cause wasn't found.
+- **Handling:** run over the USB cable instead. `adb reverse tcp:8081 tcp:8081` forwards the phone's port 8081 to the PC, and Metro runs with `--localhost`. It has to be redone after every replug.
+- **Status:** worked around.
+
+### 5. Single run command
+- **Symptom:** `yarn android` gave an error on the phone (2026-12-12). With `yarn expo start --dev-client --localhost`, the app had to be opened by pressing `a` in the terminal.
+- **Handling:** one command does everything: `adb reverse tcp:8081 tcp:8081; yarn expo start --dev-client --localhost --android`. It's recorded in the brief as the only run command. A full native rebuild is still needed once after adding a package with native code.
+- **Status:** worked around.
+
+### 6. Two phones on one PC
+- **Symptom:** with two phones plugged in, the app only opened on one of them. Plain `adb reverse` fails with "more than one device".
+- **Cause:** `adb` needs a device ID (`-s`) when several phones are connected, and `--android` opens the app on one phone only.
+- **Handling:** run `adb reverse` for every device in a loop. Open the app on the other phone with a deep link to the development client (`exp+track-me://expo-development-client/?url=http%3A%2F%2Flocalhost%3A8081`), or tap the app icon and choose `localhost:8081`. A phone without the app gets the existing debug APK with `adb -s <ID> install -r android/app/build/outputs/apk/debug/app-debug.apk`.
+- **Status:** worked around (2026-12-12).
+
+## Database (code review, 2026-11-15)
+
+Found in a review of `DATABASE_SQL.md` before it was run in Supabase. All were fixed in the SQL, and the test script passed ("ALL TESTS PASSED").
+
+### 7. `upsert_node` made silent hikers look "just heard"
+- **Cause:** in Postgres `least(NULL, now())` returns `now()`. So a node update without a time set `last_heard_at` to the current time, and a silent hiker looked like they had just been heard. That would have hidden a real signal loss.
+- **Fix:** a missing time now leaves `last_heard_at` unchanged.
+
+### 8. Alerts failed in the offline queue
+- **Cause:** a "one open alert per node" rule made queue retries fail, and alerts had no dedupe key.
+- **Fix:** new dedupe key `(node_id, raised_at)`. Alerts may be uploaded already resolved. `raised_at` must always be sent. The one-open-alert rule was dropped.
+
+### 9. Message status lost on duplicate uploads
+- **Cause:** an upload that skips duplicates never overwrites, so a later status change in the same insert was lost.
+- **Fix:** status changes are sent as separate updates (`DATABASE_SQL.md` section 7).
+
+### 10. Test script showed no result
+- **Fix:** rewritten as one block that checks each result and ends with "ALL TESTS PASSED".
+
+### 11. Purge steps deleted other hikers' data
+- **Fix:** purging now clears references instead of deleting rows that other hikers' data depends on (section 9).
+
+### 12. One bad row blocked a whole upload batch
+- **Fix:** upload queue rules (section 7). On a failed batch, the app retries row by row and acts on the error code: duplicate means done, a missing node is upserted and the row retried, bad data is parked and logged, and network errors are retried with backoff.
+
+### 13. Smaller review findings
+- **Fixed:** view grants revoked before granting, tables locked from section 1, packet ID collisions after a reboot (positions also dedupe on GPS time), `chat_for` with no time, open alerts on deleted nodes, an index on `alerts(node_id)`, and notes on deleting.
+
+## Bluetooth and the Heltec V4
+
+### 14. Battery stays "Reading…"
+- **Symptom:** the Pairing screen never shows the device's battery level.
+- **Cause:** the battery value in the device's node list at connect was stale, so the app uses only the device's live telemetry (port 67). Those packets arrive but haven't contained a battery value yet. Issue 15 may be part of this, because live telemetry was only read at connect.
+- **Status:** open. The user chose to skip it for now (2026-11-24). Worth re-checking after issue 15 is confirmed fixed.
+
+### 15. Wrong FromNum UUID: no live updates after connecting
+- **Symptom (two-phone test, 2026-12-16):** dots were right just after connecting, then froze. "Last heard" kept growing even though both Heltecs were sending positions every 60 seconds. After each reload, a batch of old positions arrived all at once.
+- **How it was found:** temporary logging showed every position packet arriving in one burst right after a reconnect, then nothing. Logging the Bluetooth subscription showed `Characteristic ed9da18b-2221-42ba-a3d3-e4891cc1bd7a not found`. Listing the Heltec's real characteristics showed FromNum at `ed9da18c-a800-4f66-a670-aa7547e34453`.
+- **Cause:** Meshtastic signals "new data waiting" through the FromNum characteristic, and the app reads FromRadio when it gets that signal. The app had the wrong FromNum UUID since Phase 2 (only the first 7 characters matched). The subscription failed once, the error was silently ignored, and the app only read data when it connected. Phase 3 seemed to work because every connect delivers everything the device has queued.
+- **Fix:** correct UUID in `src/lib/mesh/link.ts`. Connecting now fails with a clear message if FromNum is missing, and a later subscription error drops the link so the normal reconnect runs. Neither can fail silently any more.
+- **Status:** fixed (2026-12-16). Confirmed on both phones: positions arrive live about every 60 seconds, and a position reaches the other phone about 1 second after it is sent.
+- **Lesson:** an ignored error hid this for two phases. Errors on the data path now always surface.
+
+### 16. A Heltec talks to one app at a time
+- **Symptom:** with a Heltec connected to the Meshtastic website over USB, the base phone showed no nodes at all.
+- **Cause:** as far as observed, the Heltec serves one client app at a time. While the website held it, or after saving settings there restarted it, the phone over Bluetooth got nothing.
+- **Handling:** close the website (or Disconnect) before using Track.Me, then reconnect from the Pairing screen.
+- **Status:** limitation.
+
+## Mesh, channel and GPS
+
+### 17. Positions rounded by about 3 km on the default channel
+- **Symptom (2026-12-16):** each phone showed its own Heltec correctly, but the other Heltec about 3 km away, in a different spot on each phone.
+- **How it was found:** a0ac's real position (2.99224, 101.71777) rounded at 13 bits of precision gives exactly 3.014656, 101.738086, which is where the other phone drew it.
+- **Cause:** both Heltecs were still on Meshtastic's default public channel, because the QR pairing hadn't been done. On that channel the firmware sends positions at reduced precision (13 bits, a grid about 5.8 km wide) for privacy. A device always gives its own phone the exact position over Bluetooth, so only the other node was wrong.
+- **Fix:** pair both phones onto the private TrackMe channel, and make the app create that channel with position precision 32 (exact). Afterwards both phones showed both nodes a few metres apart, with `bits=32` in the log.
+- **Status:** fixed.
+
+### 18. TrackMe channel had position sharing "Off"
+- **Symptom:** after QR pairing, no positions came over LoRa at all. The Meshtastic website showed Share position "Off" on the TrackMe channel.
+- **Cause:** a channel created without a precision value counts as 0, which means no positions are shared. The app now sets 32, but the channel still showed Off. Either the phone ran the old code when the channel was made, or firmware 2.7.26 ignores the value when the app writes it. Not yet known.
+- **Handling:** set Share position to "Precise" by hand on both Heltecs on the Meshtastic website.
+- **Status:** worked around. Test planned: make the channel again from a freshly restarted base app and check the setting.
+
+### 19. Stale positions from the device's saved node list
+- **Symptom:** a node showed "last heard 2759 h ago" at an old location.
+- **Cause:** a Heltec remembers every node it has ever heard, with its last position, and sends that list to the phone on each connect. Old entries look like real nodes.
+- **Handling:** the status colour (silent vs online) and "last heard" show that it's old.
+- **Status:** limitation.
+
+### 20. GPS fix lost after each Heltec reboot
+- **Symptom:** after a channel or settings change, the node's own dot disappeared (`pos=0,0` in the log).
+- **Cause:** settings changes reboot the Heltec, and its GPS needs time to get a new fix: 1–5 minutes outdoors, much longer or never indoors. Until then it has no position to report or send.
+- **Handling:** keep the Heltecs near a window or outdoors after changing settings.
+- **Status:** limitation. It matters under dense canopy.
+
+### 21. Position interval vs the signal-loss alert
+- **Cause:** Meshtastic's default position broadcast interval is 15 minutes. Smart position only sends early when the device moves (about every 100 m, at most every 30 seconds). A hiker standing still would then be silent for 15 minutes, longer than the 10-minute alert threshold, and would trigger a false alert.
+- **Handling now:** set to 60 seconds with smart position on, by hand on each Heltec, for testing.
+- **Status:** open. The interval has to be well under the threshold. Whether the app sets it automatically at pairing is to be decided with Phase 5. Shorter intervals cost battery and airtime, which limits how many hikers one channel can carry.
+
+## Offline map
+
+### 22. `pmtiles://` support not documented
+- **Cause:** MapLibre React Native's documentation didn't confirm that `pmtiles://` sources work.
+- **Handling:** a throwaway test screen loaded a public PMTiles file before building on it. It worked, including from local files in airplane mode, so the planned fallback (an in-app tile reader) wasn't needed.
+- **Status:** fixed (tested 2026-11-24).
+
+### 23. "Failed to load glyph range"
+- **Cause:** the offline map first included only the Latin font ranges, and MapLibre also asked for others.
+- **Fix:** include all 256 glyph ranges per font. The UPM offline map is 774 files, 13.2 MB.
+- **Status:** fixed.
+
+### 24. No internet and no offline map: error on screen
+- **Symptom:** `MapLibre Native [ERROR] … Unable to resolve host "tiles.openfreemap.org"` on a new phone.
+- **Cause:** that phone had no internet and hadn't downloaded the offline map, so the online map couldn't load. The app falls back to a plain background as designed, but MapLibre logs the failure as an error, which the development build shows on screen.
+- **Handling:** download the offline map once while online (Pairing screen). The message can be dismissed and doesn't appear as an error screen in a release build.
+- **Status:** limitation (development builds only).
+
+## Process
+
+### 25. Template folder deleted by mistake
+- **What happened (2026-11-15):** an instruction to remove traces of an older project ("OpportuniU") was read too widely, and the user's React template in the project folder was deleted.
+- **Handling:** rebuilt from the OpportuniU repository. It's now backed up at `C:\Users\aidilqayyim\react-template-backup`. Rule since then: never delete the user's files, back up or ask first.
+
+### 26. Extras added beyond the brief in Phase 1
+- **What happened:** the Phase 1 scaffold included things the brief didn't ask for (a Prettier plugin, an extra script, an iOS bundle ID and others).
+- **Handling:** rule since then: build only what the brief states for the current phase, and ask before anything technically needed but not named.
+
+### 27. Replies sent as shell commands errored
+- **What happened:** answering questions by typing replies into the terminal ran them as commands, which errored.
+- **Handling:** questions are numbered and answered in plain chat. "Yes" accepts the recommendation.
+
+## Known limitations of the system
+
+28. **Open anonymous access to Supabase.** Anyone holding the app's key can read every row, including direct messages, rename nodes, set message status or resolve alerts. The "since pairing" chat filter only decides what the screen shows. Real protection needs Supabase Auth.
+29. **Android only.** No Mac is available, Expo Go can't run this app, EAS iPhone builds need a paid Apple account, and xtool doesn't build React Native.
+30. **Real phone only.** Android emulators have no Bluetooth LE, so they can't pair with the Heltec.
+31. **Two devices for testing.** One hiker and one base. Relays and multi-hop behaviour can't be tested until a third device is available.
+32. **Short messages.** Meshtastic payloads are at most about 233–237 bytes depending on firmware, so the app caps text at 200 bytes, and LoRa bandwidth is very small.
+33. **Upload only in Phase 4.** Phones upload to Supabase but don't download other phones' data. The map shows what the phone's own Heltec hears.
+34. **Background running not yet tested.** Whether the base phone keeps receiving with its screen off or the app in the background hasn't been tested. Phase 5 needs it, because the base must keep watching for silent hikers.
+35. **Meshtastic version dependence.** The app targets firmware 2.7.26's Bluetooth API and protobufs. Issue 15 shows a UUID mismatch can break it silently, so other firmware versions need re-checking.
+36. **Offline map coverage.** Only UPM Serdang is prepared. The actual test trail needs its own extract once the trail and radius are known, and a large radius means a large download.

@@ -231,6 +231,8 @@ Never store a channel key in Supabase. With open anon access anyone could read i
 - Pairing screen (role, threshold, channel QR)
 - Reconnect handling
 - Design detail (approved 2026-11-24): `docs/superpowers/specs/2026-11-24-phase2-bluetooth-design.md`. Libraries: `react-native-ble-plx`, `@meshtastic/protobufs`, `expo-camera`, `react-native-qrcode-svg`, `expo-sqlite` (key-value store for device, role, threshold, pairing time), `expo-crypto`. Threshold shown for base only. Reconnecting never resets the pairing time.
+- Position precision (fixed 2026-12-16): the private TrackMe channel is created with `moduleSettings.positionPrecision = 32` (exact positions over LoRa), and the QR carries it to the hiker. Found with two phones: on Meshtastic's default channel each phone saw the other Heltec rounded to a ~5.8 km grid (precision 13). Left unset, the value is 0, which shares no position on the channel.
+- FromNum UUID (fixed 2026-12-16): the app subscribed to a wrong FromNum UUID (`ed9da18b-2221-…`), so the subscription failed silently and the phone only read data when it connected (dots froze, then jumped on reconnect). The real one on firmware 2.7.26 is `ed9da18c-a800-4f66-a670-aa7547e34453`. The link now refuses to connect if FromNum is missing, and a later notify error drops the link so the normal reconnect runs.
 
 ### Phase 3: Live map
 
@@ -239,12 +241,15 @@ Never store a channel key in Supabase. With open anon access anyone could read i
 - Online tiles first, then PMTiles offline download
 - Design detail (approved 2026-11-24): `docs/superpowers/specs/2026-11-24-phase3-live-map-design.md`. Nodes come from the Bluetooth link (NodeDB plus live packets), kept in memory. Tapping a dot shows name, coordinates, last heard and battery. Online tiles from OpenFreeMap. First offline area is UPM Serdang (bbox 101.685,2.975,101.745,3.025), cut with the `pmtiles` CLI and hosted in a public Supabase Storage bucket `maps`. Starts with a throwaway test that `pmtiles://` works on the phone.
 
+- Agreed addition (2026-12-16): "Request position" on the Nodes tab, base phone only. Opens the Map centred on the node with a spinner, then a green "Location updated!" or a red "Error" (60 s timeout). Cooldown off for now: buttons are disabled only while a request is waiting (changed 2026-12-16). Every live position is also logged to the Metro terminal (device ID, coordinates, time like 3:47 pm). Design: `docs/superpowers/specs/2026-12-16-request-position-design.md`. Built before the Phase 4 commit, at the user's request (2026-12-16). Tested on the phones by the user (2026-12-16): no problems found. The firmware's reply limit for repeated requests was not measured.
+
 ### Phase 4: Supabase sync
 
 - User runs `DATABASE_SQL.md` sections 1 to 6 and its section 8 test (done 2026-11-15)
 - SQLite cache and upload queue, following the rules in section 7 of `DATABASE_SQL.md`
 - Dedupe
 - Trail replay data
+- Design detail (approved 2026-11-25): `docs/superpowers/specs/2026-11-25-phase4-supabase-sync-design.md`. Trail replay is data only (full position history locally and in Supabase, no display). Local SQLite tables mirror Supabase `nodes` and `positions` with a per-row upload state (pending, done, parked). Only live `POSITION_APP` packets become position rows. Upload only, no Realtime or read-back. Libraries: `@supabase/supabase-js`, `expo-network`. Sync status on the Settings screen. No database change.
 
 ### Phase 5: Signal-loss alert
 
@@ -283,7 +288,7 @@ Never store a channel key in Supabase. With open anon access anyone could read i
 | Ninja (2026-11-24) | The user replaced the SDK's `cmake\3.22.1\bin\ninja.exe` with ninja 1.12.1 (original kept as `ninja.exe.bak`). Ninja 1.10 failed on object paths over 260 characters (`react-native-safe-area-context` codegen) even with Windows long paths enabled. A fresh SDK or CMake install brings the old ninja back. |
 | Phone | Shows in `adb devices` as `6107cf07`. |
 | Offline map tools (2026-11-24) | Outside the repo: `C:\Users\aidilqayyim\tools\pmtiles\pmtiles.exe` (go-pmtiles 1.31.2), `C:\Users\aidilqayyim\tools\maps\gen\` (style generator with `@protomaps/basemaps` 5.7.2: `make-style.mjs`, `ranges.mjs`), and `C:\Users\aidilqayyim\tools\maps\upm\` (the files uploaded to `maps/upm/`). A new area: `pmtiles extract https://build.protomaps.com/<YYYYMMDD>.pmtiles <area>.pmtiles --bbox=... --maxzoom=15`, then the style, the same fonts and sprites, and a new `manifest.json`. Glyph ranges: include all 256 per font, because partial sets caused "Failed to load glyph range" errors. |
-| Running the dev build | Over USB: `adb reverse tcp:8081 tcp:8081`, then `yarn expo start --dev-client --localhost`, then open the app. Redo `adb reverse` after every replug. Over the network the phone could not reach Metro on the PC. |
+| Running the dev build | The only run command (decided 2026-12-12), phone on USB, in PowerShell: `adb reverse tcp:8081 tcp:8081; yarn expo start --dev-client --localhost --android`. It forwards the phone's port 8081 to the PC over USB, starts Metro and opens the app by itself. Run the whole line again after every replug. Over the network the phone could not reach Metro on the PC. |
 | `.env` | Exists in the project root (created by the user, contents not read). Ignored by git. |
 | Native folders | `android/` was generated by `expo run:android` on 2026-11-24 (no `ios/`). Native folders are ignored by git, so never edit them by hand. |
 | Skills | `~/.claude/skills` holds the Superpowers copies plus `grill-me` and `grilling`. The user wants Superpowers kept. Do not delete it. |
@@ -319,7 +324,8 @@ Never store a channel key in Supabase. With open anon access anyone could read i
 | 1, Scaffold | Done (2026-11-24): Expo project, NativeWind, dev client, five placeholder screens. The development build installs over USB and opens on the phone. |
 | 2, Bluetooth | Done (2026-11-24) on branch `phase-2-bluetooth`: scan (checks Bluetooth is on), connect with PIN, device info, role and threshold, save and auto-reconnect, base channel QR and hiker scan-and-write (QR scan tested by the user). Battery is left open (see section 7). |
 | 3, Live map | Done (2026-11-24): live node dots (you, online, silent) fed over Bluetooth, tap for name, coordinates, last heard and battery; Nodes screen; online OpenFreeMap tiles with a plain-background fallback when offline; UPM offline map (PMTiles + style + all font ranges + sprites, 774 files, 13.2 MB) downloaded from Supabase Storage on the Pairing screen and working in airplane mode. `pmtiles://` with local files works on the phone. |
-| 4 onward | Not started. No SQLite cache or Supabase upload code yet. |
+| 4, Supabase sync | Done (2026-12-16): SQLite cache and upload queue (nodes through `upsert_node`, then positions with dedupe), sync status and Upload now on the Settings screen (the button reads "No internet" when offline). Tested on the phones by the user: positions queue while offline, upload when back online, no duplicates in Supabase. |
+| 5 onward | Not started. |
 
 ### Note: package command conflict
 
@@ -340,6 +346,8 @@ Done:
 - [x] Section 6 (environment facts) rewritten from the current repo and folder contents.
 - [x] Heltec V4 firmware version is Meshtastic 2.7.26 (checked 2026-11-24). Phase 2 targets this version's BLE API and protobufs.
 - [x] The phone shows in `adb devices`, and the development build installs over USB and opens with the five screens (2026-11-24). Phases 0 and 1 are done.
+- [x] Two-phone test (2026-12-16): both phones show both Heltecs at their real positions, updating live about every 60 s (positions reach the other phone about 1 s after sending). Causes fixed: default channel rounding, channel position sharing off, wrong FromNum UUID. Temporary logging removed. All problems so far are logged in `docs/ISSUES_AND_LIMITATIONS.md`.
+- [x] Phase 4 phone test (2026-12-16): offline queue, upload once online, no duplicates in Supabase. Request position tested on the phones the same day with no problems.
 - [x] Code review of `DATABASE_SQL.md`, this brief and `CLAUDE.md` (2026-11-15). Every finding fixed: the `last_heard_at` bug in `upsert_node`, alerts in the offline queue (new dedupe key), a test script that reports pass or fail, upload queue rules, safer purge steps, and smaller items. See "Review fixes" in `DATABASE_SQL.md`.
 
 Still open:
@@ -347,6 +355,8 @@ Still open:
 - [ ] Battery on the Pairing screen stays "Reading…". The node list value in the config dump was stale, so the app uses only the device's own live telemetry (port 67), and those packets do arrive but haven't given a battery value yet. The user chose to skip this for now (2026-11-24).
 - [ ] Offline map for the actual test trail: same pipeline as UPM, once the trail and radius are known.
 - [ ] Testing with one Android phone: show the base QR on another screen (`adb exec-out screencap -p > base-qr.png`) and scan it after Forget. For later phases, the second Heltec can be driven from the PC over USB with the Meshtastic web client.
+
+- [ ] Why the TrackMe channel made by the app had Share position "Off" although `makePrivateChannel` sets precision 32: the phone may have run old code, or the firmware may ignore the value. Test later: restart the base app, make the channel private again, check it on the Meshtastic website. That makes a new key, so the hiker re-scans the QR.
 
 ## 8. Risks
 

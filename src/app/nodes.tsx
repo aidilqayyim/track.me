@@ -1,7 +1,10 @@
-import { FlatList, Text, View } from "react-native";
+import { router } from "expo-router";
+import { FlatList, Pressable, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { STATUS_COLOR } from "@/components/NodeCallout";
+import { useDevice } from "@/context/DeviceContext";
 import { useNodes } from "@/context/NodesContext";
+import { usePositionRequest } from "@/context/PositionRequestContext";
 import { formatBattery } from "@/lib/mesh/deviceInfo";
 import { formatAgo, nodeStatus, type NodeStatus } from "@/lib/mesh/nodes";
 
@@ -9,6 +12,16 @@ const LABEL: Record<NodeStatus, string> = { you: "You", online: "Online", silent
 
 export default function NodesScreen() {
   const { nodes, nowSec, thresholdMinutes, myNodeNum } = useNodes();
+  const { pairing } = useDevice();
+  const { active, request } = usePositionRequest();
+  const isBase = pairing?.role === "base";
+  // One request at a time: every button waits until the current one shows its result.
+  const busy = active?.phase === "pending";
+
+  const onRequest = (nodeNum: number) => {
+    request(nodeNum);
+    router.navigate("/");
+  };
 
   return (
     <SafeAreaView className="flex-1 bg-slate-100" edges={["top"]}>
@@ -39,10 +52,28 @@ export default function NodesScreen() {
                 </Text>
               </View>
               {n.lat === undefined && <Text className="text-xs text-slate-400">No GPS position yet</Text>}
+              {isBase && n.nodeNum !== myNodeNum && (
+                <RequestButton busy={busy} onPress={() => onRequest(n.nodeNum)} />
+              )}
             </View>
           );
         }}
       />
     </SafeAreaView>
+  );
+}
+
+function RequestButton({ busy, onPress }: { busy: boolean; onPress: () => void }) {
+  const waiting = busy;
+  return (
+    <Pressable
+      onPress={onPress}
+      disabled={waiting}
+      className={`mt-1 items-center rounded-lg py-2 ${waiting ? "bg-slate-200" : "bg-blue-600"}`}
+    >
+      <Text className={`font-semibold ${waiting ? "text-slate-500" : "text-white"}`}>
+        {waiting ? "Requesting…" : "Request position"}
+      </Text>
+    </Pressable>
   );
 }

@@ -6,7 +6,8 @@ import { base64ToBytes, bytesToBase64, decodeFromRadio, encodeWantConfig } from 
 export const SERVICE_UUID = "6ba1b218-15a8-461f-9fa8-5dcae273eafd";
 const TORADIO_UUID = "f75c76d2-129e-4dad-a1dd-7866124401e7";
 const FROMRADIO_UUID = "2c55e69e-4993-11ed-b878-0242ac120002";
-const FROMNUM_UUID = "ed9da18b-2221-42ba-a3d3-e4891cc1bd7a";
+// Notifies when FromRadio has new data. Checked against firmware 2.7.26 on 2026-12-16.
+const FROMNUM_UUID = "ed9da18c-a800-4f66-a670-aa7547e34453";
 
 let manager: BleManager | null = null;
 function ble(): BleManager {
@@ -60,9 +61,21 @@ export class MeshtasticLink {
           if (!link.closedByUs) handlers.onDisconnect(error ?? null);
         }),
       );
+      // Without FromNum the app only gets data when it connects, so fail loudly instead.
+      const chars = await m.characteristicsForDevice(deviceId, SERVICE_UUID);
+      if (!chars.some((c) => c.uuid.toLowerCase() === FROMNUM_UUID)) {
+        throw new Error("This device's Bluetooth API isn't supported (no FromNum)");
+      }
       link.subs.push(
         m.monitorCharacteristicForDevice(deviceId, SERVICE_UUID, FROMNUM_UUID, (error) => {
-          if (!error) void link.drain();
+          if (error) {
+            // Errors after our own cleanup are expected; any other one means live updates stopped.
+            if (link.closedByUs || link.subs.length === 0) return;
+            console.warn(`FromNum notifications failed: ${error.message}. Reconnecting.`);
+            void m.cancelDeviceConnection(deviceId).catch(() => {}); // fires onDisconnect → retry
+            return;
+          }
+          void link.drain().catch((e) => console.warn(`FromRadio read failed: ${String(e?.message ?? e)}`));
         }),
       );
       await link.drain();

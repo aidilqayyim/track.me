@@ -104,3 +104,25 @@ export function formatAgo(lastHeard: number | undefined, nowSec: number): string
   if (s < 3600) return `${Math.floor(s / 60)} min ago`;
   return `${Math.floor(s / 3600)} h ago`;
 }
+
+/** "3:47 pm" in the phone's local time. */
+function formatClock(epochSec: number): string {
+  const d = new Date(epochSec * 1000);
+  const h = d.getHours();
+  return `${h % 12 || 12}:${String(d.getMinutes()).padStart(2, "0")} ${h < 12 ? "am" : "pm"}`;
+}
+
+/** One terminal line per live position: "!a35af074  2.99222, 101.71768  3:47 pm". Null for anything else. */
+export function positionLogLine(msg: Mesh.FromRadio, nowSec: number): string | null {
+  const v = msg.payloadVariant;
+  if (v.case !== "packet" || v.value.payloadVariant.case !== "decoded") return null;
+  const data = v.value.payloadVariant.value;
+  if (data.portnum !== Portnums.PortNum.POSITION_APP) return null;
+  try {
+    const p = positionPatch(fromBinary(Mesh.PositionSchema, data.payload));
+    if (p.lat === undefined || p.lon === undefined) return null;
+    return `${idOf(v.value.from)}  ${formatCoords(p.lat, p.lon)}  ${formatClock(v.value.rxTime || nowSec)}`;
+  } catch {
+    return null;
+  }
+}
