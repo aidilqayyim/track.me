@@ -1,5 +1,6 @@
-import { Text, View } from "react-native";
+import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { Text } from "@/components/ui/Text";
 import { useDevice } from "@/context/DeviceContext";
 
 const TEXT = {
@@ -17,9 +18,9 @@ export function ConnectionBanner() {
   return (
     <View
       style={{ paddingTop: insets.top + 6 }}
-      className={`px-4 pb-2 ${isError ? "bg-red-600" : "bg-amber-500"}`}
+      className={`border-b border-line px-4 pb-2 ${isError ? "bg-danger-soft" : "bg-warn-soft"}`}
     >
-      <Text className="text-center text-sm font-medium text-white">{text}</Text>
+      <Text className={`text-center text-sm font-semibold ${isError ? "text-danger" : "text-warn"}`}>{text}</Text>
     </View>
   );
 }

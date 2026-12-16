@@ -72,7 +72,7 @@ Hikers and the base can all see their own and each other's locations, and can me
 | Backend | Supabase (Postgres, Storage, Realtime). User creates the project and `.env` themselves. |
 | Accounts | None for now. Anon key, node ID is the identity. Open access is a known limitation to document. |
 | Upload | Any phone with internet uploads. Offline queue that follows section 7 of `DATABASE_SQL.md` (order, error handling). Dedupe keys: positions `(node_id, packet_id, recorded_at)`, messages `(sender_node_id, packet_id)`, alerts `(node_id, raised_at)`. |
-| Maps | OpenStreetMap data. Tiles from PMTiles regional extracts hosted in Supabase Storage (OSM's public tile server forbids bulk download). Downloaded once over internet at pairing time, with a big radius covering the trail, then offline. First map uses online tiles. |
+| Maps | OpenStreetMap data. Online: OpenFreeMap's Liberty style. Offline (changed 2026-12-16, user's choice): a MapLibre offline pack of that same Liberty style, downloaded once in the app for a 50 km square around UPM (zoom 0 to 14, about 650 tiles; OpenFreeMap's data stops at zoom 14). Replaces the earlier PMTiles extracts hosted in Supabase Storage, which stay in the bucket unused. OSM's public tile server is still never bulk downloaded. |
 | Testing | Real Android phone over USB plus the real Heltec V4. No emulator, no mock device. |
 
 ### Identity
@@ -239,6 +239,7 @@ Never store a channel key in Supabase. With open anon access anyone could read i
 - MapLibre with nodes heard
 - Nodes screen (status, battery, last heard)
 - Online tiles first, then PMTiles offline download
+- Changed 2026-12-16 (user's choice, option A): the offline map becomes a MapLibre offline pack (`OfflineManager.createPack`) of the online Liberty style, so it looks the same online and offline. Area: a 50 km square centred on UPM (101.715, 3.0), zoom 0 to 14. Built 2026-12-16 (`src/lib/offlineArea.ts`, `src/lib/offlinePack.ts`, the Offline map card on the Connect tab). The Map always loads the Liberty style, and MapLibre serves the saved pack when offline. Not yet checked on the phones.
 - Design detail (approved 2026-11-24): `docs/superpowers/specs/2026-11-24-phase3-live-map-design.md`. Nodes come from the Bluetooth link (NodeDB plus live packets), kept in memory. Tapping a dot shows name, coordinates, last heard and battery. Online tiles from OpenFreeMap. First offline area is UPM Serdang (bbox 101.685,2.975,101.745,3.025), cut with the `pmtiles` CLI and hosted in a public Supabase Storage bucket `maps`. Starts with a throwaway test that `pmtiles://` works on the phone.
 
 - Agreed addition (2026-12-16): "Request position" on the Nodes tab, base phone only. Opens the Map centred on the node with a spinner, then a green "Location updated!" or a red "Error" (60 s timeout). Cooldown off for now: buttons are disabled only while a request is waiting (changed 2026-12-16). Every live position is also logged to the Metro terminal (device ID, coordinates, time like 3:47 pm). Design: `docs/superpowers/specs/2026-12-16-request-position-design.md`. Built before the Phase 4 commit, at the user's request (2026-12-16). Tested on the phones by the user (2026-12-16): no problems found. The firmware's reply limit for repeated requests was not measured.
@@ -251,12 +252,30 @@ Never store a channel key in Supabase. With open anon access anyone could read i
 - Trail replay data
 - Design detail (approved 2026-11-25): `docs/superpowers/specs/2026-11-25-phase4-supabase-sync-design.md`. Trail replay is data only (full position history locally and in Supabase, no display). Local SQLite tables mirror Supabase `nodes` and `positions` with a per-row upload state (pending, done, parked). Only live `POSITION_APP` packets become position rows. Upload only, no Realtime or read-back. Libraries: `@supabase/supabase-js`, `expo-network`. Sync status on the Settings screen. No database change.
 
+### Interface restyle (agreed 2026-12-16, before Phase 5)
+
+- The user's own reference design (Michibiki, a zip they supplied) gives the look only: no code, data or logic is copied. Cream background `#ede3d0`, white cards with 24 px corners, warm borders `#dccfb8`, espresso text `#2b2118`, soft pill buttons, round floating map buttons, line icons drawn with `react-native-svg`.
+- Font: **Inter** (SIL licence), because the reference's SF Pro may only be used on Apple devices. The five weights (400 to 800) are in `assets/fonts/` and built into the app through the `expo-font` plugin in `app.json`, so `font-bold` and friends use the real Inter file on Android. All text goes through `src/components/ui/Text.tsx`.
+- Built (2026-12-16): shared pieces in `src/components/ui/` (theme, Text, Icon, layout, Button, MapControl) and `src/components/TabBar.tsx`. The map renders as a TextureView (`androidView="texture"`) so the tab bar's glass can blur it. Needs one native rebuild (`expo-blur`, built-in fonts). Not yet checked on the phones.
+- Motion (2026-12-16): the tab highlight slides with a light spring, and the blue icon and label travel with it. The slide is **off in development builds and on in release builds** (`ANIMATE_TABS = !__DEV__` in `TabBar.tsx`; user, 2026-12-16: it must be on in any release build). Every button, tab and tappable row shrinks slightly while pressed and springs back (`src/components/ui/PressableScale.tsx`). Glass (2026-12-16): lighter over the map (blur radius about 12, white veil about 16%) and stronger over the cream screens, with a top-lit sheen and a bright inner rim for a liquid-glass look. All tabs are built at startup (`lazy: false`) so a tab change only swaps screens. Unused files removed: `src/lib/offlineMap.ts`, `src/lib/mapStyle.ts`, `tests/mapStyle.test.ts`, `assets/splash-icon.png` (all in git history).
+- Tab bar: a floating frosted pill (`expo-blur`) with a sliding highlight. Tabs renamed and reordered to **Chat · Nodes · Map · Connect · Settings** (Chat was Messages, Connect was Pairing). The route files keep their names.
+- Map buttons in the new style: logo top left, legend (list) and log (bell) bottom left, centre-on-me (crosshair) and emergency (warning, hikers only) bottom right. The reference's "Safety" button is left out. The legend works now (tap a node to centre on it), and the node info card gets Request position. The log and emergency buttons are placeholders until Phase 5 builds the alerts.
+
 ### Phase 5: Signal-loss alert
 
 - Local last-heard computation on base
 - Banner and notification
 - `alerts` rows
 - "Alert nearby hikers" button
+- Agreed additions (2026-12-16), split into two parts, each tested and committed on its own. More additions may still come before the design.
+  - **Base is the hub.** Every emergency goes to the base first (siren, dialog over any tab, notification when in the background). The base then taps "Show on map" or "Alert hikers". Hikers get a siren and a dialog naming the hiker in trouble, and "Show on map" centres on the position sent inside the alert.
+  - **Scenario 1, out of range:** 10 minutes with no new position raises the signal-loss alert on the base.
+  - **Scenario 2, hurt but responding:** an emergency button on the hiker phone (with confirmation) sends the alert to the base. It repeats every 30 s with the latest position until the hiker taps "I'm safe". The hiker sees "Reached base station" (the firmware's delivery receipt) and "Base responded" when the base taps "I'm coming".
+  - **Scenario 3, unresponsive:** if the hiker hasn't moved 25 m in 15 minutes, their phone sounds an alarm and asks "Are you OK?" with a 60 s countdown. With no answer, it sends the emergency alert by itself, marked "No response from hiker". 15 minutes is a setting. No fall detection.
+  - **Format:** alerts are plain text channel messages with a tag (for example `[SOS] ...`), readable in the official Meshtastic app too. Rows go into `messages` with type `sos` or `alert` (no database change).
+  - **5a (built and committed 2026-12-16):** a legend button on the Map (tap a node to centre on it and open its card), Request position in the node's info card, and the Log button with an empty "No alerts yet" card. Together with the interface restyle and the 50 km Liberty offline map. Everything else moved to 5b (user, 2026-12-16).
+  - **5b (moved from 5a, 2026-12-16):** keeping the app running in the background, the signal-loss alert on the base (siren, dialog over any tab, notification, clearing when heard again), "Alert hikers" with the hiker-side siren and dialog, `alerts` rows, `alert` message rows (and the message upload they need), and the Log entries: newest first, a line for each silent node at 1/10, 5/10 and 10/10 minutes (counting up live, ending in "alert raised"), "heard again" lines, emergencies, "Alert hikers" sends and "I'm coming" replies. Tapping a line centres on the node. The base sees everything. Hikers see the alerts they received and their own emergency sends. Saved on the phone, showing only entries since pairing. Logging the hiker's own location broadcasts (sent or not heard) was considered and dropped by the user (2026-12-16): the phone only gets its own fix from the Heltec's broadcast, so it can't confirm delivery without changing how positions are sent.
+  - **5b (as before):** the emergency button, the "Are you OK?" check, delivery confirmation and "I'm coming", `sos` message rows. Phase 6 no longer needs its own SOS button.
 
 ### Phase 6: Messaging
 
@@ -353,7 +372,7 @@ Done:
 Still open:
 
 - [ ] Battery on the Pairing screen stays "Reading…". The node list value in the config dump was stale, so the app uses only the device's own live telemetry (port 67), and those packets do arrive but haven't given a battery value yet. The user chose to skip this for now (2026-11-24).
-- [ ] Offline map for the actual test trail: same pipeline as UPM, once the trail and radius are known.
+- [ ] Offline map for the actual test trail: an offline pack centred on the trail (same as UPM, new bounds), once the trail and radius are known.
 - [ ] Testing with one Android phone: show the base QR on another screen (`adb exec-out screencap -p > base-qr.png`) and scan it after Forget. For later phases, the second Heltec can be driven from the PC over USB with the Meshtastic web client.
 
 - [ ] Why the TrackMe channel made by the app had Share position "Off" although `makePrivateChannel` sets precision 32: the phone may have run old code, or the firmware may ignore the value. Test later: restart the base app, make the channel private again, check it on the Meshtastic website. That makes a new key, so the hiker re-scans the QR.

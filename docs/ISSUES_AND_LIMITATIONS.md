@@ -39,6 +39,10 @@ Last updated: 2026-12-16.
 | 25 | Process | Template folder deleted by mistake | Fixed (restored) |
 | 26 | Process | Extras added beyond the brief in Phase 1 | Fixed |
 | 27 | Process | Replies sent as shell commands errored | Worked around |
+| 37 | Environment | App crashed with "Can't find ViewManager … ExpoBlur" after the restyle | Fixed (native rebuild) |
+| 38 | Offline map | Map tiles refused with "Trust anchor for certification path not found" | Worked around |
+| 39 | Interface | Tab bar glass showed no blur | Fixed (to check on the phone) |
+| 40 | Offline map | Offline map changed to a MapLibre offline pack of the Liberty style | Built (to check on the phone) |
 | 28–36 | Design | Known limitations of the system | Limitation |
 
 ## Environment and tooling
@@ -76,6 +80,12 @@ Last updated: 2026-12-16.
 - **Cause:** `adb` needs a device ID (`-s`) when several phones are connected, and `--android` opens the app on one phone only.
 - **Handling:** run `adb reverse` for every device in a loop. Open the app on the other phone with a deep link to the development client (`exp+track-me://expo-development-client/?url=http%3A%2F%2Flocalhost%3A8081`), or tap the app icon and choose `localhost:8081`. A phone without the app gets the existing debug APK with `adb -s <ID> install -r android/app/build/outputs/apk/debug/app-debug.apk`.
 - **Status:** worked around (2026-12-12).
+
+### 37. "Can't find ViewManager … ExpoBlur" after the restyle
+- **Symptom (2026-12-16):** the app crashed on start with `Can't find ViewManager 'ViewManagerAdapter_ExpoBlur_ExpoBlurTargetView'`.
+- **Cause:** `expo-blur` (and the built-in Inter fonts) are native code. The phone still had the old build, and the usual run command only sends JavaScript.
+- **Fix:** one native rebuild: `yarn expo prebuild --platform android --clean`, then `yarn expo run:android`, then `adb -s <ID> install -r android/app/build/outputs/apk/debug/app-debug.apk` on the second phone. Needed again after any package with native code.
+- **Status:** fixed.
 
 ## Database (code review, 2026-11-15)
 
@@ -173,8 +183,26 @@ Found in a review of `DATABASE_SQL.md` before it was run in Supabase. All were f
 ### 24. No internet and no offline map: error on screen
 - **Symptom:** `MapLibre Native [ERROR] … Unable to resolve host "tiles.openfreemap.org"` on a new phone.
 - **Cause:** that phone had no internet and hadn't downloaded the offline map, so the online map couldn't load. The app falls back to a plain background as designed, but MapLibre logs the failure as an error, which the development build shows on screen.
-- **Handling:** download the offline map once while online (Pairing screen). The message can be dismissed and doesn't appear as an error screen in a release build.
+- **Handling:** download the offline map once while online (Connect tab, formerly Pairing). The message can be dismissed and doesn't appear as an error screen in a release build.
 - **Status:** limitation (development builds only).
+
+### 38. Map tiles refused: "Trust anchor for certification path not found"
+- **Symptom (2026-12-16):** after the restyle rebuild, the map stayed empty and MapLibre logged certificate errors for every tile and font from `tiles.openfreemap.org`.
+- **Cause:** the base phone was on the guest Wi-Fi `PutraFiber_Guest`, which Android marked as a captive portal. Until someone signs in, that network answers secure connections with its own certificate, so the phone rejects them. The server's real certificate checked out from the PC.
+- **Handling:** sign in to the Wi-Fi (or use mobile data). The offline map avoids the problem in the field. The same block also stops Supabase uploads until sign-in.
+- **Status:** worked around.
+
+### 40. Offline map changed to a MapLibre offline pack
+- **Why (2026-12-16):** the downloaded Protomaps map looked plainer than the online Liberty map, and their data layouts differ, so the Liberty style can't be pointed at the Protomaps file.
+- **Change:** the Connect tab now saves the Liberty style itself as a MapLibre offline pack, 50 km around UPM at zoom 0 to 14 (about 650 tiles; OpenFreeMap's data stops at zoom 14). The old Protomaps files stay in Supabase Storage, unused. Their copy on the phone is removed when the new map is downloaded.
+- **Status:** built, to be checked on the phones.
+
+## Interface
+
+### 39. Tab bar glass showed no blur
+- **Cause:** the blur was too weak (intensity 20 gives a radius of 5 on Android), two white layers on top hid it, and the glass may have linked to the screens behind it before they existed, in which case it never blurs.
+- **Fix:** intensity 80 with a reduction factor of 3 (radius about 27), one light veil only (the "default" tint, about 35% white), and the glass appears one frame after the screens so it can find them. The map draws as a TextureView so it can be blurred.
+- **Status:** fixed in code, to be checked on the phones.
 
 ## Process
 

@@ -27,7 +27,7 @@ IoT hiker tracking app for dense forest (Final-Year Project, UPM). Hikers and a 
 - Two roles only: `hiker` and `base`. The relay station is a plain device with no app.
 - Meshtastic is the only firmware. Identity is the device node ID, with no accounts (open anon access is a documented limitation).
 - Positions and messages upload from any phone that has internet. Use an offline queue that follows section 7 of `DATABASE_SQL.md` (upload order, error codes, separate status updates). Dedupe keys: positions `(node_id, packet_id, recorded_at)`, messages `(sender_node_id, packet_id)`, alerts `(node_id, raised_at)`.
-- Maps use OpenStreetMap data as PMTiles extracts hosted in Supabase Storage, downloaded once and then used offline. Do not bulk download from the public OSM tile server.
+- Maps use OpenStreetMap data. Offline maps are a MapLibre offline pack of OpenFreeMap's Liberty style (50 km around UPM, zoom 0 to 14), downloaded once in the app (changed 2026-12-16; the older PMTiles files in Supabase Storage are unused). Do not bulk download from the public OSM tile server.
 - Signal-loss alert defaults to 10 minutes and alerts the base only. The base has a manual "Alert nearby hikers" button that sends a channel message.
 - Devices are reused by different people, and a hike is a one-time trip. The phone saves its pairing time and shows only messages since then (`chat_for(node, since)`), so a new trip starts with an empty chat. There is no `sessions` table. `role` (`hiker` or `base`) is on `nodes`.
 - Deleting a node renames it to `deleted_<id>` everywhere instead of removing history.

@@ -1,14 +1,25 @@
 import { router } from "expo-router";
-import { FlatList, Pressable, Text, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
-import { STATUS_COLOR } from "@/components/NodeCallout";
+import { View } from "react-native";
+import { StatusPill } from "@/components/NodeCallout";
+import { Button } from "@/components/ui/Button";
+import { Card, Hint, Screen } from "@/components/ui/layout";
+import { Text } from "@/components/ui/Text";
 import { useDevice } from "@/context/DeviceContext";
 import { useNodes } from "@/context/NodesContext";
 import { usePositionRequest } from "@/context/PositionRequestContext";
 import { formatBattery } from "@/lib/mesh/deviceInfo";
-import { formatAgo, nodeStatus, type NodeStatus } from "@/lib/mesh/nodes";
+import { formatAgo, nodeStatus } from "@/lib/mesh/nodes";
 
-const LABEL: Record<NodeStatus, string> = { you: "You", online: "Online", silent: "Silent" };
+function Stat({ label, value }: { label: string; value: string }) {
+  return (
+    <View className="flex-1 rounded-2xl bg-card-alt px-3 py-2">
+      <Text className="text-xs text-muted">{label}</Text>
+      <Text className="font-semibold text-ink" numberOfLines={1}>
+        {value}
+      </Text>
+    </View>
+  );
+}
 
 export default function NodesScreen() {
   const { nodes, nowSec, thresholdMinutes, myNodeNum } = useNodes();
@@ -24,56 +35,43 @@ export default function NodesScreen() {
   };
 
   return (
-    <SafeAreaView className="flex-1 bg-slate-100" edges={["top"]}>
-      <Text className="px-4 pb-2 pt-4 text-2xl font-bold text-slate-900">Nodes</Text>
-      <FlatList
-        data={nodes}
-        keyExtractor={(n) => String(n.nodeNum)}
-        contentContainerClassName="gap-2 px-4 pb-4"
-        ListEmptyComponent={<Text className="mt-8 text-center text-slate-500">No nodes heard yet</Text>}
-        renderItem={({ item: n }) => {
-          const status = nodeStatus(n, myNodeNum, nowSec, thresholdMinutes);
-          return (
-            <View className="gap-1 rounded-xl bg-white p-3">
-              <View className="flex-row items-center justify-between">
-                <Text className="text-base font-semibold text-slate-900">{n.longName || n.nodeId}</Text>
-                <Text
-                  style={{ backgroundColor: STATUS_COLOR[status] }}
-                  className="rounded-full px-2 py-0.5 text-xs font-semibold text-white"
-                >
-                  {LABEL[status]}
+    <Screen title="Nodes">
+      {nodes.length === 0 && (
+        <Card>
+          <Hint>No nodes heard yet</Hint>
+        </Card>
+      )}
+      {nodes.map((n) => {
+        const status = nodeStatus(n, myNodeNum, nowSec, thresholdMinutes);
+        const hops = n.hopsAway === undefined ? "–" : n.hopsAway === 0 ? "Direct" : `${n.hopsAway} hops`;
+        return (
+          <Card key={n.nodeNum}>
+            <View className="flex-row items-center justify-between gap-3">
+              <View className="shrink">
+                <Text className="text-lg font-bold text-ink" numberOfLines={1}>
+                  {n.longName || n.nodeId}
                 </Text>
+                <Text className="text-xs text-faint">{n.nodeId}</Text>
               </View>
-              <View className="flex-row justify-between">
-                <Text className="text-slate-600">Battery {formatBattery(n.batteryLevel) ?? "–"}</Text>
-                <Text className="text-slate-600">{formatAgo(n.lastHeard, nowSec)}</Text>
-                <Text className="text-slate-600">
-                  {n.hopsAway === undefined ? "hops –" : n.hopsAway === 0 ? "direct" : `${n.hopsAway} hops`}
-                </Text>
-              </View>
-              {n.lat === undefined && <Text className="text-xs text-slate-400">No GPS position yet</Text>}
-              {isBase && n.nodeNum !== myNodeNum && (
-                <RequestButton busy={busy} onPress={() => onRequest(n.nodeNum)} />
-              )}
+              <StatusPill status={status} />
             </View>
-          );
-        }}
-      />
-    </SafeAreaView>
-  );
-}
-
-function RequestButton({ busy, onPress }: { busy: boolean; onPress: () => void }) {
-  const waiting = busy;
-  return (
-    <Pressable
-      onPress={onPress}
-      disabled={waiting}
-      className={`mt-1 items-center rounded-lg py-2 ${waiting ? "bg-slate-200" : "bg-blue-600"}`}
-    >
-      <Text className={`font-semibold ${waiting ? "text-slate-500" : "text-white"}`}>
-        {waiting ? "Requesting…" : "Request position"}
-      </Text>
-    </Pressable>
+            <View className="flex-row gap-2">
+              <Stat label="Battery" value={formatBattery(n.batteryLevel) ?? "–"} />
+              <Stat label="Last heard" value={formatAgo(n.lastHeard, nowSec)} />
+              <Stat label="Route" value={hops} />
+            </View>
+            {n.lat === undefined && <Hint>No GPS position yet</Hint>}
+            {isBase && n.nodeNum !== myNodeNum && (
+              <Button
+                label={busy ? "Requesting…" : "Request position"}
+                icon="pin"
+                onPress={() => onRequest(n.nodeNum)}
+                disabled={busy}
+              />
+            )}
+          </Card>
+        );
+      })}
+    </Screen>
   );
 }

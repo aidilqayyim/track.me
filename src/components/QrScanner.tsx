@@ -1,6 +1,8 @@
 import { CameraView, useCameraPermissions } from "expo-camera";
 import { useEffect, useRef } from "react";
-import { Pressable, Text, View } from "react-native";
+import { View } from "react-native";
+import { Button } from "@/components/ui/Button";
+import { Text } from "@/components/ui/Text";
 
 export const CAMERA_PERMISSION_TEXT = "Camera permission is needed to scan the QR";
 
@@ -18,18 +20,16 @@ export function QrScanner({ onScanned, onCancel }: Props) {
 
   if (!permission.granted) {
     return (
-      <View className="items-center gap-3 rounded-xl bg-slate-100 p-4">
-        <Text className="text-center text-slate-700">{CAMERA_PERMISSION_TEXT}</Text>
-        <Pressable onPress={onCancel} className="rounded-lg bg-slate-300 px-4 py-2">
-          <Text className="font-medium text-slate-900">Close</Text>
-        </Pressable>
+      <View className="gap-3 rounded-2xl bg-card-alt p-4">
+        <Text className="text-center text-ink">{CAMERA_PERMISSION_TEXT}</Text>
+        <Button label="Close" tone="plain" onPress={onCancel} />
       </View>
     );
   }
 
   return (
     <View className="gap-3">
-      <View className="h-72 overflow-hidden rounded-xl">
+      <View className="h-72 overflow-hidden rounded-2xl">
         <CameraView
           style={{ flex: 1 }}
           facing="back"
@@ -41,9 +41,7 @@ export function QrScanner({ onScanned, onCancel }: Props) {
           }}
         />
       </View>
-      <Pressable onPress={onCancel} className="items-center rounded-lg bg-slate-300 py-2">
-        <Text className="font-medium text-slate-900">Cancel</Text>
-      </Pressable>
+      <Button label="Cancel" tone="plain" onPress={onCancel} />
     </View>
   );
 }
