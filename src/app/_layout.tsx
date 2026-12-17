@@ -5,9 +5,12 @@ import { Tabs } from "expo-router/js-tabs";
 import { StatusBar } from "expo-status-bar";
 import { useRef, type ComponentRef } from "react";
 import { View } from "react-native";
+import { AlertBanner } from "@/components/AlertBanner";
+import { AlertDialog } from "@/components/AlertDialog";
 import { BackgroundKeeper } from "@/components/BackgroundKeeper";
 import { ConnectionBanner } from "@/components/ConnectionBanner";
 import { TabBar } from "@/components/TabBar";
+import { AlertsProvider } from "@/context/AlertsContext";
 import { DeviceProvider } from "@/context/DeviceContext";
 import { NodesProvider } from "@/context/NodesContext";
 import { PositionRequestProvider } from "@/context/PositionRequestContext";
@@ -24,27 +27,31 @@ export default function RootLayout() {
       <SyncProvider>
         <NodesProvider>
           <PositionRequestProvider>
-            <StatusBar style="dark" />
-            <BackgroundKeeper />
-            <ConnectionBanner />
-            <View style={{ flex: 1 }}>
-              <BlurTargetView ref={blurTarget} style={{ flex: 1 }}>
-                {/* Tab order: Chat · Nodes · Map · Connect · Settings. The bar itself is TabBar. */}
-                <Tabs
-                  backBehavior="initialRoute"
-                  // Build every tab at startup, so switching only shows a screen that's already there.
-                  screenOptions={{ headerShown: false, lazy: false, animation: "none" }}
-                  tabBar={() => null}
-                >
-                  <Tabs.Screen name="messages" options={{ title: "Chat" }} />
-                  <Tabs.Screen name="nodes" options={{ title: "Nodes" }} />
-                  <Tabs.Screen name="index" options={{ title: "Map" }} />
-                  <Tabs.Screen name="pairing" options={{ title: "Connect" }} />
-                  <Tabs.Screen name="settings" options={{ title: "Settings" }} />
-                </Tabs>
-              </BlurTargetView>
-              <TabBar blurTarget={blurTarget} />
-            </View>
+            <AlertsProvider>
+              <StatusBar style="dark" />
+              <BackgroundKeeper />
+              <ConnectionBanner />
+              <AlertBanner />
+              <View style={{ flex: 1 }}>
+                <BlurTargetView ref={blurTarget} style={{ flex: 1 }}>
+                  {/* Tab order: Chat · Nodes · Map · Connect · Settings. The bar itself is TabBar. */}
+                  <Tabs
+                    backBehavior="initialRoute"
+                    // Build every tab at startup, so switching only shows a screen that's already there.
+                    screenOptions={{ headerShown: false, lazy: false, animation: "none" }}
+                    tabBar={() => null}
+                  >
+                    <Tabs.Screen name="messages" options={{ title: "Chat" }} />
+                    <Tabs.Screen name="nodes" options={{ title: "Nodes" }} />
+                    <Tabs.Screen name="index" options={{ title: "Map" }} />
+                    <Tabs.Screen name="pairing" options={{ title: "Connect" }} />
+                    <Tabs.Screen name="settings" options={{ title: "Settings" }} />
+                  </Tabs>
+                </BlurTargetView>
+                <TabBar blurTarget={blurTarget} />
+              </View>
+              <AlertDialog />
+            </AlertsProvider>
           </PositionRequestProvider>
         </NodesProvider>
       </SyncProvider>

@@ -1,10 +1,25 @@
-// Local SQLite cache. Its tables mirror Supabase `nodes` and `positions`, and each row
-// carries its upload state, so the cache is both the position history and the upload queue.
+// Local SQLite cache. Its tables mirror Supabase `nodes`, `positions` and `alerts`, and each
+// row carries its upload state, so the cache is both the history and the upload queue.
+// It also keeps the Map's Log and small bits of saved app state.
 import { openDatabaseAsync, type SQLiteDatabase } from "expo-sqlite";
+import type { LogEntry } from "@/lib/alerts/logText";
 import type { CacheWrite, NodePatch } from "@/lib/sync/rows";
-import { INSERT_POSITION, MIGRATIONS, WRITE_NODE, nodeParams, positionParams } from "@/lib/sync/schema";
+import {
+  INSERT_ALERT,
+  INSERT_LOG,
+  INSERT_POSITION,
+  MARK_ALERT_DONE,
+  MIGRATIONS,
+  PENDING_ALERTS,
+  PENDING_RESOLVES,
+  RESOLVE_ALERT,
+  SELECT_LOG_SINCE,
+  WRITE_NODE,
+  nodeParams,
+  positionParams,
+} from "@/lib/sync/schema";
 import { createSerial } from "@/lib/sync/serial";
-import type { LocalNode, LocalPosition, SyncStore } from "@/lib/sync/uploader";
+import type { AlertRow, LocalNode, LocalPosition, SyncStore } from "@/lib/sync/uploader";
 
 export type SyncCounts = { pending: number; done: number; parked: number };
 
@@ -14,6 +29,14 @@ export interface SyncDb extends SyncStore {
   /** True if anything new was stored. */
   writeCache(w: CacheWrite): Promise<boolean>;
   positionCounts(): Promise<SyncCounts>;
+  raiseAlert(a: AlertRow): Promise<void>;
+  resolveAlert(nodeId: string, raisedAt: string, resolvedAt: string): Promise<void>;
+  openAlerts(): Promise<AlertRow[]>;
+  addLog(e: Omit<LogEntry, "id">): Promise<void>;
+  /** Newest first. */
+  logSince(iso: string): Promise<LogEntry[]>;
+  getState(key: string): Promise<string | null>;
+  setState(key: string, value: string): Promise<void>;
 }
 
 type Runner = Pick<SQLiteDatabase, "runAsync">;
@@ -123,6 +146,84 @@ export async function openSyncDb(): Promise<SyncDb> {
 
     async parkPosition(id, error) {
       await write(() => db.runAsync("UPDATE positions SET sync = 'parked', error = ? WHERE id = ?", [error, id]));
+    },
+
+    async raiseAlert(a) {
+      await write(() => db.runAsync(INSERT_ALERT, [a.node_id, a.raised_at, a.threshold_minutes, a.raised_by]));
+    },
+
+    async resolveAlert(nodeId, raisedAt, resolvedAt) {
+      await write(() => db.runAsync(RESOLVE_ALERT, [resolvedAt, nodeId, raisedAt]));
+    },
+
+    async openAlerts() {
+      return db.getAllAsync<AlertRow>(
+        `SELECT node_id, raised_at, resolved_at, threshold_minutes, raised_by
+           FROM alerts WHERE resolved_at IS NULL ORDER BY raised_at`,
+      );
+    },
+
+    async pendingAlerts(limit) {
+      return db.getAllAsync<AlertRow>(PENDING_ALERTS, [limit]);
+    },
+
+    async markAlertDone(a) {
+      await write(() => db.runAsync(MARK_ALERT_DONE, [a.resolved_at, a.node_id, a.raised_at]));
+    },
+
+    async parkAlert(a, error) {
+      await write(() =>
+        db.runAsync("UPDATE alerts SET sync = 'parked', error = ? WHERE node_id = ? AND raised_at = ?", [
+          error,
+          a.node_id,
+          a.raised_at,
+        ]),
+      );
+    },
+
+    async pendingResolves() {
+      return db.getAllAsync<AlertRow>(PENDING_RESOLVES);
+    },
+
+    async markResolveDone(a) {
+      await write(() =>
+        db.runAsync("UPDATE alerts SET resolve_sync = 'done' WHERE node_id = ? AND raised_at = ?", [
+          a.node_id,
+          a.raised_at,
+        ]),
+      );
+    },
+
+    async parkResolve(a, error) {
+      await write(() =>
+        db.runAsync("UPDATE alerts SET resolve_sync = 'parked', error = ? WHERE node_id = ? AND raised_at = ?", [
+          error,
+          a.node_id,
+          a.raised_at,
+        ]),
+      );
+    },
+
+    async addLog(e) {
+      await write(() => db.runAsync(INSERT_LOG, [e.at, e.kind, e.nodeId, e.minutes, e.threshold]));
+    },
+
+    async logSince(iso) {
+      return db.getAllAsync<LogEntry>(SELECT_LOG_SINCE, [iso]);
+    },
+
+    async getState(key) {
+      const r = await db.getFirstAsync<{ value: string }>("SELECT value FROM app_state WHERE key = ?", [key]);
+      return r?.value ?? null;
+    },
+
+    async setState(key, value) {
+      await write(() =>
+        db.runAsync(
+          "INSERT INTO app_state (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+          [key, value],
+        ),
+      );
     },
   };
 }

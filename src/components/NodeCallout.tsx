@@ -38,9 +38,11 @@ type Props = {
   onClose(): void;
   /** Shown only when given (base phone, other nodes). */
   request?: { busy: boolean; onPress(): void };
+  /** Shown only when given (base phone, a watched or alerted node). */
+  stopWatching?(): void;
 };
 
-export function NodeCallout({ node, status, nowSec, onClose, request }: Props) {
+export function NodeCallout({ node, status, nowSec, onClose, request, stopWatching }: Props) {
   return (
     <View className="gap-2 rounded-2xl border border-line bg-card p-[18px]">
       <View className="mb-1 flex-row items-center gap-3">
@@ -71,6 +73,7 @@ export function NodeCallout({ node, status, nowSec, onClose, request }: Props) {
           disabled={request.busy}
         />
       )}
+      {stopWatching && <Button label="Stop watching" tone="plain" icon="close" onPress={stopWatching} />}
     </View>
   );
 }

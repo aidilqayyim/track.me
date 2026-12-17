@@ -1,7 +1,8 @@
-import { Linking, Platform } from "react-native";
+import { Alert, Linking, Platform } from "react-native";
 import { Button } from "@/components/ui/Button";
 import { Card, Hint, Row, Screen } from "@/components/ui/layout";
 import { Text } from "@/components/ui/Text";
+import { useAlerts } from "@/context/AlertsContext";
 import { useSync } from "@/context/SyncContext";
 
 const timeOf = (iso: string) =>
@@ -51,11 +52,29 @@ function BackgroundCard() {
   );
 }
 
+/** Dev builds only: shows the signal-loss alert and map styles without waiting 10 minutes. */
+function PreviewCard() {
+  const { preview, previewMap } = useAlerts();
+  if (!__DEV__) return null;
+  const onMap = (stage: "silent" | "lost") => {
+    if (!previewMap(stage)) Alert.alert("No node on the map yet", "Wait until a node has a GPS position.");
+  };
+  return (
+    <Card title="Preview (dev only)">
+      <Button label="Show signal-lost alert" tone="danger" icon="warning" onPress={preview} />
+      <Button label="Map: Reconnecting…" tone="plain" icon="map" onPress={() => onMap("silent")} />
+      <Button label="Map: Signal Lost" tone="plain" icon="map" onPress={() => onMap("lost")} />
+      <Hint>The map styles show on a node for 30 seconds.</Hint>
+    </Card>
+  );
+}
+
 export default function SettingsScreen() {
   return (
     <Screen title="Settings">
       <SyncCard />
       <BackgroundCard />
+      <PreviewCard />
     </Screen>
   );
 }

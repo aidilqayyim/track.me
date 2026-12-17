@@ -20,6 +20,8 @@ export type SyncState = {
   lastError?: string;
   uploading: boolean;
   uploadNow(): void;
+  /** The local cache, shared with the signal-loss watch (alerts and the Log). */
+  db: Promise<SyncDb>;
 };
 
 const SyncContext = createContext<SyncState | null>(null);
@@ -148,8 +150,8 @@ export function SyncProvider({ children }: { children: ReactNode }) {
   const uploadNow = useCallback(() => void runRef.current(), []);
 
   const value = useMemo<SyncState>(
-    () => ({ enabled: remote !== null, online, counts, lastUploadAt, lastError, uploading, uploadNow }),
-    [remote, online, counts, lastUploadAt, lastError, uploading, uploadNow],
+    () => ({ enabled: remote !== null, online, counts, lastUploadAt, lastError, uploading, uploadNow, db: dbPromise }),
+    [remote, online, counts, lastUploadAt, lastError, uploading, uploadNow, dbPromise],
   );
   return <SyncContext.Provider value={value}>{children}</SyncContext.Provider>;
 }

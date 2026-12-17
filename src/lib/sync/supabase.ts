@@ -37,5 +37,16 @@ export function createRemote(): Remote | null {
           .from("positions")
           .upsert(rows, { onConflict: "node_id,packet_id,recorded_at", ignoreDuplicates: true }),
       ),
+    insertAlerts: (rows) =>
+      safely(() => supabase.from("alerts").upsert(rows, { onConflict: "node_id,raised_at", ignoreDuplicates: true })),
+    // Its own update: an ignored duplicate never overwrites resolved_at (section 7).
+    resolveAlert: (a) =>
+      safely(() =>
+        supabase
+          .from("alerts")
+          .update({ resolved_at: a.resolved_at })
+          .eq("node_id", a.node_id)
+          .eq("raised_at", a.raised_at),
+      ),
   };
 }

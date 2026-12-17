@@ -45,6 +45,7 @@ Last updated: 2026-12-16.
 | 40 | Offline map | Offline map changed to a MapLibre offline pack of the Liberty style | Built (to check on the phone) |
 | 41 | Background | App paused in the background: timers stopped and Android could close it | Fixed (phone-tested 2026-12-17) |
 | 42 | Map | Own Heltec's dot missing after it was switched off and on | Fixed (phone-tested 2026-12-17) |
+| 43 | Alerts | Signal-loss alert design limits (sound, pauses, what counts as silent) | Built (to check on the phone) |
 | 28–36 | Design | Known limitations of the system | Limitation |
 
 ## Environment and tooling
@@ -218,6 +219,17 @@ Found in a review of `DATABASE_SQL.md` before it was run in Supabase. All were f
 - **Fix (2026-12-16, step 5b-1):** a foreground service from `react-native-background-actions`, running while a device is paired, with a "Track.Me is running" notification showing the connection state. Its service type is "connectedDevice" (a Bluetooth link, no time limit; "dataSync" stops after 6 hours on Android 15+). The library has no Expo plugin, so `plugins/withBackgroundService.js` adds the service type and permissions to the manifest. Android 12+ only lets it start while the app is open, so it starts when the app is opened and again each time the app comes back to the front.
 - **First run crashed (2026-12-16):** "Neither user … nor current process has android.permission.WAKE_LOCK". React Native's `HeadlessJsTaskService`, which the library's service extends, takes a wake lock when it starts. `WAKE_LOCK` had been left out because the library's own code doesn't use it. Added to the plugin.
 - **Status:** fixed. Phone test 2026-12-17: base phone locked 15 minutes, hiker positions uploaded every 60 s throughout. Swiping the app away stops it, as expected (limitation 34).
+
+## Alerts
+
+### 43. Signal-loss alert: design limits
+- **Built (2026-12-17, step 5b-2):** the base watches nodes that sent a position since pairing and raises an alert after the threshold with no new position.
+- **Silent while locked (found and fixed 2026-12-17):** the first build posted the alert notification as silent (Android group key `silent`), so the siren was only heard on opening the app. The notification handler told Android "no sound" because the in-app siren takes over while the app is open, but the background service keeps the JS running while locked, so the handler ran then too. It now goes quiet only when `AppState` is `active` (`src/lib/alerts/presentation.ts`).
+- **Sound:** in the background the notification channel plays the siren as an alarm sound, so it rings on silent. Android fixes a channel's sound when it is first created, so changing the sound later needs a new channel ID (`signal-loss-v1` in `src/lib/alerts/notify.ts`). While the app is open the siren loops through the media volume, so it is quiet if the media volume is turned down.
+- **Silence means no position:** a hiker whose Heltec loses its GPS fix but still sends telemetry counts as silent, which matches the brief ("no new position").
+- **Devices switched off on purpose:** the base can't tell this from lost signal, so it would alarm. The base taps "Stop watching" on the node's info card when a hiker checks in or hands the device in. In Supabase that resolve looks the same as "heard again".
+- **Paused without the base's own link:** while the base phone is not connected to its Heltec, nothing can be known, so no milestones are logged. Checks restart one minute after it reconnects. A long base outage therefore shows one catch-up line (for example straight to "alert raised") instead of a line for every minute.
+- **Status:** built, to be checked on the phones. Needs a native rebuild.
 
 ## Process
 

@@ -4,6 +4,7 @@ import type { NodePatch } from "../src/lib/sync/rows.ts";
 import {
   classify,
   runUpload,
+  type AlertRow,
   type LocalNode,
   type LocalPosition,
   type PositionUpload,
@@ -78,6 +79,54 @@ class FakeStore implements SyncStore {
     p.sync = "parked";
     p.error = error;
   }
+
+  alerts: (AlertRow & { sync: string; resolve_sync: string; error?: string })[] = [];
+  addAlert(nodeId: string, raisedAt: string, resolvedAt: string | null = null, sync = "pending") {
+    this.alerts.push({
+      node_id: nodeId,
+      raised_at: raisedAt,
+      resolved_at: resolvedAt,
+      threshold_minutes: 10,
+      raised_by: OWN,
+      sync,
+      resolve_sync: resolvedAt ? "pending" : "none",
+    });
+  }
+  alert(nodeId: string) {
+    return this.alerts.find((a) => a.node_id === nodeId)!;
+  }
+  private find(a: AlertRow) {
+    return this.alerts.find((x) => x.node_id === a.node_id && x.raised_at === a.raised_at)!;
+  }
+  async pendingAlerts(limit: number) {
+    return this.alerts
+      .filter((a) => a.sync === "pending")
+      .slice(0, limit)
+      .map(({ sync, resolve_sync, error, ...a }) => a);
+  }
+  async markAlertDone(a: AlertRow) {
+    const x = this.find(a);
+    x.sync = "done";
+    if (x.resolved_at !== null && x.resolved_at === a.resolved_at) x.resolve_sync = "done";
+  }
+  async parkAlert(a: AlertRow, error: string) {
+    const x = this.find(a);
+    x.sync = "parked";
+    x.error = error;
+  }
+  async pendingResolves() {
+    return this.alerts
+      .filter((a) => a.sync === "done" && a.resolve_sync === "pending")
+      .map(({ sync, resolve_sync, error, ...a }) => a);
+  }
+  async markResolveDone(a: AlertRow) {
+    this.find(a).resolve_sync = "done";
+  }
+  async parkResolve(a: AlertRow, error: string) {
+    const x = this.find(a);
+    x.resolve_sync = "parked";
+    x.error = error;
+  }
 }
 
 class FakeRemote implements Remote {
@@ -100,6 +149,18 @@ class FakeRemote implements Remote {
     this.calls.push(`positions ${rows.length}`);
     this.batches.push(rows);
     return this.insertResult(rows, this.batches.length);
+  }
+  alertBatches: AlertRow[][] = [];
+  alertResult: (rows: AlertRow[], call: number) => RemoteResult = () => OK;
+  resolveResult: (a: AlertRow) => RemoteResult = () => OK;
+  async insertAlerts(rows: AlertRow[]) {
+    this.calls.push(`alerts ${rows.length}`);
+    this.alertBatches.push(rows);
+    return this.alertResult(rows, this.alertBatches.length);
+  }
+  async resolveAlert(a: AlertRow) {
+    this.calls.push(`resolve ${a.node_id} ${a.resolved_at}`);
+    return this.resolveResult(a);
   }
 }
 
@@ -248,4 +309,68 @@ test("a temporary error during row-by-row stops the run", async () => {
   assert.equal(r.ok, false);
   assert.equal(r.parked, 0);
   assert.equal((await store.pendingPositions(100)).length, 3);
+});
+
+// Phase 5b-2: alerts.
+const RAISED = "2026-12-17T08:10:30.000Z";
+const RESOLVED = "2026-12-17T08:12:00.000Z";
+
+test("alerts upload after positions, same keys in every row, no id", async () => {
+  const store = new FakeStore();
+  store.addNode(OWN);
+  store.addPositions(1);
+  store.addAlert("!0000000a", RAISED);
+  store.addAlert("!0000000b", RAISED, RESOLVED);
+  const remote = new FakeRemote();
+  assert.deepEqual(await runUpload(store, remote, OWN), { ok: true, uploaded: 3, parked: 0 });
+  assert.deepEqual(remote.calls, [`node ${OWN}`, "positions 1", "alerts 2"]);
+  for (const row of remote.alertBatches[0]) {
+    assert.deepEqual(Object.keys(row), ["node_id", "raised_at", "resolved_at", "threshold_minutes", "raised_by"]);
+  }
+  assert.equal(store.alert("!0000000a").sync, "done");
+  assert.equal(store.alert("!0000000a").resolve_sync, "none");
+  // Uploaded already resolved: no separate update needed.
+  assert.equal(store.alert("!0000000b").resolve_sync, "done");
+});
+
+test("an alert resolved after its upload goes as a separate update", async () => {
+  const store = new FakeStore();
+  store.addAlert("!0000000a", RAISED, RESOLVED, "done");
+  const remote = new FakeRemote();
+  assert.deepEqual(await runUpload(store, remote, OWN), { ok: true, uploaded: 0, parked: 0 });
+  assert.deepEqual(remote.calls, [`resolve !0000000a ${RESOLVED}`]);
+  assert.equal(store.alert("!0000000a").resolve_sync, "done");
+});
+
+test("alert 23503 upserts its node and the base, then retries once", async () => {
+  const store = new FakeStore();
+  store.addNode("!0000000a", 1, false);
+  store.addNode(OWN, 1, false);
+  store.addAlert("!0000000a", RAISED);
+  const remote = new FakeRemote();
+  remote.alertResult = (_rows, call) => (call === 1 ? err("23503") : OK);
+  assert.deepEqual(await runUpload(store, remote, OWN), { ok: true, uploaded: 1, parked: 0 });
+  assert.deepEqual(remote.calls, ["alerts 1", "node !0000000a", `node ${OWN}`, "alerts 1"]);
+  assert.equal(store.alert("!0000000a").sync, "done");
+});
+
+test("a rejected alert is parked; a failed batch retries alerts one by one", async () => {
+  const store = new FakeStore();
+  store.addAlert("!0000000a", RAISED);
+  store.addAlert("!0000000b", RAISED);
+  const remote = new FakeRemote();
+  remote.alertResult = (rows) => (rows.length > 1 ? err("23514") : rows[0].node_id === "!0000000b" ? err("42501") : OK);
+  assert.deepEqual(await runUpload(store, remote, OWN), { ok: true, uploaded: 1, parked: 1 });
+  assert.equal(store.alert("!0000000a").sync, "done");
+  assert.equal(store.alert("!0000000b").sync, "parked");
+});
+
+test("a temporary error on a resolve update stops the run and keeps it pending", async () => {
+  const store = new FakeStore();
+  store.addAlert("!0000000a", RAISED, RESOLVED, "done");
+  const remote = new FakeRemote();
+  remote.resolveResult = () => err(undefined, 503);
+  const r = await runUpload(store, remote, OWN);
+  assert.equal(r.ok, false);
+  assert.equal(store.alert("!0000000a").resolve_sync, "pending");
 });

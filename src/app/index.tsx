@@ -9,7 +9,7 @@ import {
 } from "@maplibre/maplibre-react-native";
 import { useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ActivityIndicator, ScrollView, View } from "react-native";
+import { ActivityIndicator, Alert, Animated, Easing, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { NodeCallout, STATUS_COLOR, STATUS_LABEL, StatusPill } from "@/components/NodeCallout";
 import { Icon, Logo } from "@/components/ui/Icon";
@@ -18,9 +18,12 @@ import { MAP_SHADOW, MapControl } from "@/components/ui/MapControl";
 import { PressableScale } from "@/components/ui/PressableScale";
 import { Text } from "@/components/ui/Text";
 import { colors } from "@/components/ui/theme";
+import { useAlerts } from "@/context/AlertsContext";
 import { useDevice } from "@/context/DeviceContext";
 import { useNodes } from "@/context/NodesContext";
 import { usePositionRequest, type ActiveRequest } from "@/context/PositionRequestContext";
+import { liveSuffix, logLine, type LogEntry } from "@/lib/alerts/logText";
+import { silentMinutes, stageOf, type Stage } from "@/lib/alerts/watch";
 import { nodeStatus, type MeshNode, type NodeStatus } from "@/lib/mesh/nodes";
 import { MAP_STYLE_URL } from "@/lib/offlineArea";
 
@@ -46,6 +49,17 @@ export default function MapScreen() {
   const [base, setBase] = useState<BaseMap>({ kind: "online", style: MAP_STYLE_URL });
   const [panel, setPanel] = useState<Panel>(null);
   const { pairing } = useDevice();
+  const alerts = useAlerts();
+  const alerted = useMemo(() => new Set(alerts.openAlerts.map((a) => a.nodeId)), [alerts.openAlerts]);
+  // Silent from 1/threshold, lost once its alert is raised. Red on the map either way.
+  const stageFor = useCallback(
+    (nodeId: string): Stage => {
+      if (alerts.mapPreview?.nodeId === nodeId) return alerts.mapPreview.stage;
+      if (alerted.has(nodeId)) return "lost";
+      return stageOf(alerts.watch[nodeId]) === "ok" ? "ok" : "silent";
+    },
+    [alerted, alerts.watch, alerts.mapPreview],
+  );
   const insets = useSafeAreaInsets();
   const bottomSpace = useTabBarSpace();
 
@@ -68,16 +82,20 @@ export default function MapScreen() {
         .filter((n) => n.lat !== undefined && n.lon !== undefined)
         .map((n) => {
           const status = nodeStatus(n, myNodeNum, nowSec, thresholdMinutes);
+          // A silent or lost hiker shows red.
+          const color = stageFor(n.nodeId) !== "ok" ? colors.danger : STATUS_COLOR[status];
           return {
             type: "Feature",
             id: n.nodeNum,
             geometry: { type: "Point", coordinates: [n.lon!, n.lat!] },
-            properties: { nodeNum: n.nodeNum, color: STATUS_COLOR[status], label: n.shortName ?? "" },
+            properties: { nodeNum: n.nodeNum, color, label: n.shortName ?? "" },
           };
         }),
     }),
-    [nodes, myNodeNum, nowSec, thresholdMinutes],
+    [nodes, myNodeNum, nowSec, thresholdMinutes, stageFor],
   );
+
+  const flagged = nodes.filter((n) => n.lat !== undefined && n.lon !== undefined && stageFor(n.nodeId) !== "ok");
 
   // Request position: centre on the node when a request starts, and on its new fix when it succeeds.
   const { active, request } = usePositionRequest();
@@ -125,6 +143,41 @@ export default function MapScreen() {
     setSelected(n.nodeNum);
     centreOn(n.lat, n.lon);
   };
+
+  // "Show on map" in the alert dialog, from any tab.
+  const focusSeen = useRef(0);
+  useEffect(() => {
+    const f = alerts.focus;
+    if (!f || f.seq === focusSeen.current) return;
+    focusSeen.current = f.seq;
+    const n = nodes.find((x) => x.nodeId === f.nodeId);
+    if (n) pickFromLegend(n);
+    else showNotice(`${f.nodeId} has no GPS position yet`);
+  }, [alerts.focus]);
+
+  // The hiker has checked in or handed the device in.
+  const confirmStopWatching = (n: MeshNode) => {
+    const name = n.longName || n.nodeId;
+    Alert.alert(`Stop watching ${name}?`, "It won't raise alerts until it sends a position again.", [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "Stop watching",
+        style: "destructive",
+        onPress: () => {
+          alerts.stopWatching(n.nodeId);
+          setSelected(null);
+          showNotice(`Stopped watching ${name}`);
+        },
+      },
+    ]);
+  };
+
+  // Everything in the Log counts as seen while it's open.
+  const logOpen = panel === "log" && selectedNode === undefined;
+  const { markLogRead } = alerts;
+  useEffect(() => {
+    if (logOpen) markLogRead();
+  }, [logOpen, markLogRead]);
 
   const togglePanel = (p: Exclude<Panel, null>) => {
     setSelected(null);
@@ -192,6 +245,19 @@ export default function MapScreen() {
             />
           )}
         </GeoJSONSource>
+        {flagged.map((n) => (
+          <Marker
+            key={n.nodeNum}
+            id={`stage-${n.nodeNum}`}
+            lngLat={[n.lon!, n.lat!]}
+            onPress={() => {
+              setPanel(null);
+              setSelected(n.nodeNum);
+            }}
+          >
+            <StageMark stage={stageFor(n.nodeId) as Exclude<Stage, "ok">} />
+          </Marker>
+        ))}
         {active && requestedLngLat && (
           <Marker id="position-request" lngLat={requestedLngLat} anchor="bottom" offset={[0, -14]}>
             <RequestStatus phase={active.phase} />
@@ -226,7 +292,16 @@ export default function MapScreen() {
         <>
           <View style={{ bottom: bottomSpace }} className="absolute left-4 gap-3">
             <MapControl icon="list" label="Legend" onPress={() => togglePanel("legend")} />
-            <MapControl icon="bell" label="Log" color={colors.danger} onPress={() => togglePanel("log")} />
+            <View>
+              <MapControl icon="bell" label="Log" color={colors.danger} onPress={() => togglePanel("log")} />
+              {alerts.unread > 0 && (
+                <View
+                  pointerEvents="none"
+                  accessibilityLabel={`${alerts.unread} unread`}
+                  className="absolute -right-0.5 -top-0.5 h-4 w-4 rounded-full border-2 border-card bg-danger"
+                />
+              )}
+            </View>
           </View>
           <View style={{ bottom: bottomSpace }} className="absolute right-4 gap-3">
             <MapControl icon="crosshair" label="Centre on me" color="#7c3aed" onPress={centreOnMe} />
@@ -255,6 +330,13 @@ export default function MapScreen() {
                   ? { busy, onPress: () => request(selectedNode.nodeNum) }
                   : undefined
               }
+              stopWatching={
+                alerts.enabled &&
+                selectedNode.nodeNum !== myNodeNum &&
+                (selectedNode.nodeId in alerts.watch || alerted.has(selectedNode.nodeId))
+                  ? () => confirmStopWatching(selectedNode)
+                  : undefined
+              }
             />
           ) : panel === "legend" ? (
             <PanelCard title="Legend" onClose={() => setPanel(null)}>
@@ -265,6 +347,12 @@ export default function MapScreen() {
                     <Text className="text-xs text-muted">{STATUS_LABEL[st]}</Text>
                   </View>
                 ))}
+                {alerts.enabled && (
+                  <View className="flex-row items-center gap-1.5">
+                    <View style={{ backgroundColor: colors.danger }} className="h-2.5 w-2.5 rounded-full" />
+                    <Text className="text-xs text-muted">Signal lost</Text>
+                  </View>
+                )}
               </View>
               {nodes.length === 0 ? (
                 <Text className="text-sm text-muted">No nodes heard yet</Text>
@@ -281,7 +369,10 @@ export default function MapScreen() {
                         pressedScale={0.97}
                         className="flex-row items-center gap-3 rounded-2xl px-2 py-2.5"
                       >
-                        <View style={{ backgroundColor: STATUS_COLOR[st] }} className="h-3 w-3 rounded-full" />
+                        <View
+                          style={{ backgroundColor: stageFor(n.nodeId) !== "ok" ? colors.danger : STATUS_COLOR[st] }}
+                          className="h-3 w-3 rounded-full"
+                        />
                         <View className="flex-1">
                           <Text className="font-semibold text-ink" numberOfLines={1}>
                             {n.longName || n.nodeId}
@@ -297,12 +388,147 @@ export default function MapScreen() {
             </PanelCard>
           ) : (
             <PanelCard title="Log" onClose={() => setPanel(null)}>
-              <Text className="text-sm text-muted">No alerts yet</Text>
+              <LogList
+                entries={alerts.log}
+                nodes={nodes}
+                // Past the threshold no more lines are added, so the alert line counts on.
+                live={(e) => {
+                  const w = alerts.watch[e.nodeId];
+                  if (e.kind !== "raised" || !w || w.alertRaisedMs === undefined) return "";
+                  const m = silentMinutes(w, nowSec * 1000);
+                  return m > e.threshold ? liveSuffix(m, e.threshold) : "";
+                }}
+                onPick={(nodeId) => {
+                  const n = nodes.find((x) => x.nodeId === nodeId);
+                  if (n) pickFromLegend(n);
+                  else showNotice(`${nodeId} has no GPS position yet`);
+                }}
+              />
             </PanelCard>
           )}
         </View>
       )}
     </View>
+  );
+}
+
+const RED = colors.danger;
+const HALO = { textShadowColor: "#ffffff", textShadowRadius: 4, textShadowOffset: { width: 0, height: 0 } };
+
+/** Drawn over a red dot: a pulsing ring and "Reconnecting…" while silent; two rings and
+ * "Signal Lost" once the alert is raised. The box is centred on the dot. */
+function StageMark({ stage }: { stage: Exclude<Stage, "ok"> }) {
+  const pulse = useRef(new Animated.Value(0)).current;
+  const [dots, setDots] = useState(1);
+  useEffect(() => {
+    if (stage !== "silent") return;
+    const loop = Animated.loop(
+      Animated.timing(pulse, { toValue: 1, duration: 1500, easing: Easing.out(Easing.quad), useNativeDriver: true }),
+    );
+    loop.start();
+    const id = setInterval(() => setDots((d) => (d % 3) + 1), 500);
+    return () => {
+      loop.stop();
+      clearInterval(id);
+    };
+  }, [stage, pulse]);
+
+  const ring = (size: number, width: number, opacity = 1) => ({
+    position: "absolute" as const,
+    width: size,
+    height: size,
+    borderRadius: size / 2,
+    borderWidth: width,
+    borderColor: RED,
+    opacity,
+  });
+
+  return (
+    <View pointerEvents="none" style={{ width: 150, height: 120 }} className="items-center justify-center">
+      {stage === "silent" ? (
+        <Animated.View
+          style={[
+            ring(22, 3),
+            {
+              opacity: pulse.interpolate({ inputRange: [0, 1], outputRange: [0.9, 0] }),
+              transform: [{ scale: pulse.interpolate({ inputRange: [0, 1], outputRange: [1, 2.6] }) }],
+            },
+          ]}
+        />
+      ) : (
+        <>
+          <View style={ring(34, 2.5)} />
+          <View style={ring(50, 2, 0.75)} />
+        </>
+      )}
+      <View style={{ position: "absolute", top: 12, left: 0, right: 0 }} className="items-center">
+        {stage === "silent" ? (
+          <Text style={[HALO, { color: RED }]} className="text-sm font-bold">
+            Reconnecting{".".repeat(dots)}
+            <Text style={{ color: "transparent", textShadowColor: "transparent" }}>{".".repeat(3 - dots)}</Text>
+          </Text>
+        ) : (
+          <Text style={[HALO, { color: RED }]} className="text-sm font-extrabold">
+            Signal Lost
+          </Text>
+        )}
+      </View>
+    </View>
+  );
+}
+
+const LOG_DOT: Record<LogEntry["kind"], string> = {
+  silent: colors.warn,
+  raised: colors.danger,
+  heard: colors.ok,
+  stopped: colors.muted,
+};
+
+const clock = (at: string) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+/** Newest first. The newest line of a silence still going on counts up live. */
+function LogList({
+  entries,
+  nodes,
+  live,
+  onPick,
+}: {
+  entries: LogEntry[];
+  nodes: MeshNode[];
+  live(e: LogEntry): string;
+  onPick(nodeId: string): void;
+}) {
+  if (entries.length === 0) return <Text className="text-sm text-muted">No alerts yet</Text>;
+  const newest = new Set<number>();
+  const seen = new Set<string>();
+  for (const e of entries) {
+    if (seen.has(e.nodeId)) continue;
+    seen.add(e.nodeId);
+    if (e.kind === "silent" || e.kind === "raised") newest.add(e.id);
+  }
+  return (
+    <ScrollView style={{ maxHeight: 300 }}>
+      {entries.map((e) => {
+        const n = nodes.find((x) => x.nodeId === e.nodeId);
+        const name = n?.longName || n?.shortName || e.nodeId;
+        return (
+          <PressableScale
+            key={e.id}
+            accessibilityRole="button"
+            onPress={() => onPick(e.nodeId)}
+            pressedScale={0.97}
+            className="flex-row items-center gap-3 rounded-2xl px-2 py-2.5"
+          >
+            <View style={{ backgroundColor: LOG_DOT[e.kind] }} className="h-2.5 w-2.5 rounded-full" />
+            <Text className="w-12 text-xs text-muted">{clock(e.at)}</Text>
+            <Text className={`flex-1 text-sm ${e.kind === "raised" ? "font-semibold text-danger" : "text-ink"}`}>
+              {logLine(e, name)}
+              {newest.has(e.id) ? live(e) : ""}
+            </Text>
+          </PressableScale>
+        );
+      })}
+    </ScrollView>
   );
 }
 

@@ -24,6 +24,23 @@ export const MIGRATIONS = [
   CREATE INDEX positions_sync ON positions (sync, id);
   CREATE INDEX nodes_sync ON nodes (sync);
   `,
+  // Phase 5b-2: signal-loss alerts (upload queue), the Map's Log and saved app state.
+  // resolve_sync: 'none' while open, 'pending' once resolved, 'done' when Supabase has it.
+  `
+  CREATE TABLE alerts (
+    node_id TEXT NOT NULL, raised_at TEXT NOT NULL, resolved_at TEXT,
+    threshold_minutes INTEGER NOT NULL, raised_by TEXT NOT NULL,
+    sync TEXT NOT NULL DEFAULT 'pending', resolve_sync TEXT NOT NULL DEFAULT 'none', error TEXT,
+    PRIMARY KEY (node_id, raised_at)
+  );
+  CREATE INDEX alerts_sync ON alerts (sync, resolve_sync);
+  CREATE TABLE log_entries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, kind TEXT NOT NULL,
+    node_id TEXT NOT NULL, minutes INTEGER NOT NULL, threshold INTEGER NOT NULL
+  );
+  CREATE INDEX log_entries_at ON log_entries (at);
+  CREATE TABLE app_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+  `,
 ];
 
 // Merges like upsert_node: a missing value keeps the stored one, last_heard_at only moves
@@ -88,3 +105,38 @@ export const positionParams = (p: PositionRow): SqlValue[] => [
   p.snr,
   p.rssi,
 ];
+
+// Alerts: raised once per (node, raise time), resolved once, uploaded like positions.
+export const INSERT_ALERT = `
+INSERT OR IGNORE INTO alerts (node_id, raised_at, threshold_minutes, raised_by) VALUES (?, ?, ?, ?)
+`;
+
+export const RESOLVE_ALERT = `
+UPDATE alerts SET resolved_at = ?, resolve_sync = 'pending'
+WHERE node_id = ? AND raised_at = ? AND resolved_at IS NULL
+`;
+
+/** Params: the resolved_at that was uploaded (or null), node_id, raised_at. An upload that
+ * carried the current resolve time needs no separate update; one that didn't still does. */
+export const MARK_ALERT_DONE = `
+UPDATE alerts SET sync = 'done',
+  resolve_sync = CASE WHEN resolved_at IS NOT NULL AND resolved_at IS ? THEN 'done' ELSE resolve_sync END
+WHERE node_id = ? AND raised_at = ?
+`;
+
+const ALERT_COLUMNS = "node_id, raised_at, resolved_at, threshold_minutes, raised_by";
+
+export const PENDING_ALERTS = `SELECT ${ALERT_COLUMNS} FROM alerts WHERE sync = 'pending' ORDER BY raised_at LIMIT ?`;
+
+export const PENDING_RESOLVES = `
+SELECT ${ALERT_COLUMNS} FROM alerts WHERE sync = 'done' AND resolve_sync = 'pending' ORDER BY raised_at
+`;
+
+export const INSERT_LOG = `
+INSERT INTO log_entries (at, kind, node_id, minutes, threshold) VALUES (?, ?, ?, ?, ?)
+`;
+
+export const SELECT_LOG_SINCE = `
+SELECT id, at, kind, node_id AS nodeId, minutes, threshold FROM log_entries
+WHERE at >= ? ORDER BY at DESC, id DESC LIMIT 200
+`;

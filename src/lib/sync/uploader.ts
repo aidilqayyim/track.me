@@ -1,5 +1,6 @@
-// Upload queue (DATABASE_SQL.md section 7): nodes first, then positions in batches,
-// row-by-row retry on a failed batch, and one action per error code.
+// Upload queue (DATABASE_SQL.md section 7): nodes first, then positions, then alerts, in
+// batches with row-by-row retry on a failed batch and one action per error code. Alert
+// resolves that happen after an alert's upload go as their own update.
 // Imports types only, so Node's test runner can load it.
 import type { NodePatch, PositionRow } from "@/lib/sync/rows";
 
@@ -11,6 +12,15 @@ export type LocalNode = NodePatch & { changed: number };
 export type LocalPosition = PositionRow & { id: number };
 export type PositionUpload = PositionRow & { uploaded_by: string };
 
+/** An `alerts` row as uploaded. Key order is fixed, so every row in a batch has the same keys. */
+export type AlertRow = {
+  node_id: string;
+  raised_at: string;
+  resolved_at: string | null;
+  threshold_minutes: number;
+  raised_by: string;
+};
+
 export interface SyncStore {
   pendingNodes(): Promise<LocalNode[]>;
   getNode(nodeId: string): Promise<LocalNode | null>;
@@ -18,11 +28,21 @@ export interface SyncStore {
   pendingPositions(limit: number): Promise<LocalPosition[]>;
   markPositionsDone(ids: number[]): Promise<void>;
   parkPosition(id: number, error: string): Promise<void>;
+  pendingAlerts(limit: number): Promise<AlertRow[]>;
+  /** Given the row as uploaded: if it carried the current resolve time, no update is needed. */
+  markAlertDone(a: AlertRow): Promise<void>;
+  parkAlert(a: AlertRow, error: string): Promise<void>;
+  /** Uploaded alerts resolved later, whose resolve time still has to be sent. */
+  pendingResolves(): Promise<AlertRow[]>;
+  markResolveDone(a: AlertRow): Promise<void>;
+  parkResolve(a: AlertRow, error: string): Promise<void>;
 }
 
 export interface Remote {
   upsertNode(n: NodePatch): Promise<RemoteResult>;
   insertPositions(rows: PositionUpload[]): Promise<RemoteResult>;
+  insertAlerts(rows: AlertRow[]): Promise<RemoteResult>;
+  resolveAlert(a: AlertRow): Promise<RemoteResult>;
 }
 
 export type RunResult = { ok: boolean; uploaded: number; parked: number; error?: string };
@@ -63,6 +83,26 @@ function toUpload(p: LocalPosition, uploadedBy: string): PositionUpload {
 
 const stripChanged = ({ changed, ...n }: LocalNode): NodePatch => n;
 
+const toAlertUpload = (a: AlertRow): AlertRow => ({
+  node_id: a.node_id,
+  raised_at: a.raised_at,
+  resolved_at: a.resolved_at,
+  threshold_minutes: a.threshold_minutes,
+  raised_by: a.raised_by,
+});
+
+/** One kind of row: how to read, send and settle it. */
+type Queue<L, U> = {
+  next(limit: number): Promise<L[]>;
+  toUpload(item: L): U;
+  insert(rows: U[]): Promise<RemoteResult>;
+  markDone(items: L[], rows: U[]): Promise<void>;
+  park(item: L, error: string): Promise<void>;
+  /** Node IDs the row refers to, upserted again on 23503. */
+  refs(row: U): string[];
+  label(row: U): string;
+};
+
 export async function runUpload(
   store: SyncStore,
   remote: Remote,
@@ -83,8 +123,8 @@ export async function runUpload(
   }
 
   // Upserts the nodes a row refers to. Returns an error only when it is temporary.
-  const upsertRefs = async (row: PositionUpload): Promise<RemoteError | null> => {
-    for (const id of new Set([row.node_id, row.uploaded_by])) {
+  const upsertRefs = async (ids: string[]): Promise<RemoteError | null> => {
+    for (const id of new Set(ids)) {
       const node = await store.getNode(id);
       if (!node) continue;
       const { error } = await remote.upsertNode(stripChanged(node));
@@ -93,52 +133,92 @@ export async function runUpload(
     return null;
   };
 
-  // Settles one row given its first error. Returns a temporary error to stop the run.
-  const settleRow = async (p: LocalPosition, row: PositionUpload, first: RemoteError | null) => {
-    let error = first;
-    let v = classify(error);
-    if (v === "missingNode") {
-      const refErr = await upsertRefs(row);
-      if (refErr) return refErr;
-      error = (await remote.insertPositions([row])).error;
-      v = classify(error);
-      if (v === "missingNode") v = "park";
+  // Sends every pending row of one kind. Returns a temporary error to stop the run.
+  const drain = async <L, U>(q: Queue<L, U>): Promise<RemoteError | null> => {
+    // Settles one row given its first error.
+    const settleRow = async (item: L, row: U, first: RemoteError | null) => {
+      let error = first;
+      let v = classify(error);
+      if (v === "missingNode") {
+        const refErr = await upsertRefs(q.refs(row));
+        if (refErr) return refErr;
+        error = (await q.insert([row])).error;
+        v = classify(error);
+        if (v === "missingNode") v = "park";
+      }
+      if (v === "retry") return error;
+      if (v === "done") {
+        await q.markDone([item], [row]);
+        result.uploaded++;
+      } else {
+        const text = error?.message ?? "rejected";
+        await q.park(item, text);
+        result.parked++;
+        log(`${q.label(row)} parked: ${text}`);
+      }
+      return null;
+    };
+
+    for (;;) {
+      const batch = await q.next(BATCH_SIZE);
+      if (batch.length === 0) return null;
+      const rows = batch.map(q.toUpload);
+      const { error } = await q.insert(rows);
+      const v = classify(error);
+      if (v === "done") {
+        await q.markDone(batch, rows);
+        result.uploaded += batch.length;
+        continue;
+      }
+      if (v === "retry") return error;
+      if (batch.length === 1) {
+        const e = await settleRow(batch[0], rows[0], error);
+        if (e) return e;
+        continue;
+      }
+      for (let i = 0; i < batch.length; i++) {
+        const single = (await q.insert([rows[i]])).error;
+        const e = await settleRow(batch[i], rows[i], single);
+        if (e) return e;
+      }
     }
-    if (v === "retry") return error;
-    if (v === "done") {
-      await store.markPositionsDone([p.id]);
-      result.uploaded++;
-    } else {
-      const text = error?.message ?? "rejected";
-      await store.parkPosition(p.id, text);
-      result.parked++;
-      log(`Position ${row.node_id}/${row.packet_id} parked: ${text}`);
-    }
-    return null;
   };
 
-  // Step 2: positions in batches.
-  for (;;) {
-    const batch = await store.pendingPositions(BATCH_SIZE);
-    if (batch.length === 0) return result;
-    const rows = batch.map((p) => toUpload(p, ownNodeId));
-    const { error } = await remote.insertPositions(rows);
+  // Step 2: positions.
+  const positionsErr = await drain<LocalPosition, PositionUpload>({
+    next: (limit) => store.pendingPositions(limit),
+    toUpload: (p) => toUpload(p, ownNodeId),
+    insert: (rows) => remote.insertPositions(rows),
+    markDone: (items) => store.markPositionsDone(items.map((p) => p.id)),
+    park: (p, error) => store.parkPosition(p.id, error),
+    refs: (row) => [row.node_id, row.uploaded_by],
+    label: (row) => `Position ${row.node_id}/${row.packet_id}`,
+  });
+  if (positionsErr) return stop(positionsErr);
+
+  // Step 3: alerts, then resolves of alerts uploaded while still open.
+  const alertsErr = await drain<AlertRow, AlertRow>({
+    next: (limit) => store.pendingAlerts(limit),
+    toUpload: toAlertUpload,
+    insert: (rows) => remote.insertAlerts(rows),
+    markDone: async (_items, rows) => {
+      for (const row of rows) await store.markAlertDone(row);
+    },
+    park: (a, error) => store.parkAlert(a, error),
+    refs: (row) => [row.node_id, row.raised_by],
+    label: (row) => `Alert ${row.node_id}/${row.raised_at}`,
+  });
+  if (alertsErr) return stop(alertsErr);
+
+  for (const a of await store.pendingResolves()) {
+    const { error } = await remote.resolveAlert(a);
     const v = classify(error);
-    if (v === "done") {
-      await store.markPositionsDone(batch.map((p) => p.id));
-      result.uploaded += batch.length;
-      continue;
-    }
     if (v === "retry") return stop(error);
-    if (batch.length === 1) {
-      const e = await settleRow(batch[0], rows[0], error);
-      if (e) return stop(e);
-      continue;
-    }
-    for (let i = 0; i < batch.length; i++) {
-      const single = (await remote.insertPositions([rows[i]])).error;
-      const e = await settleRow(batch[i], rows[i], single);
-      if (e) return stop(e);
+    if (v === "done") await store.markResolveDone(a);
+    else {
+      await store.parkResolve(a, error?.message ?? "rejected");
+      log(`Resolve ${a.node_id}/${a.raised_at} parked: ${error?.message}`);
     }
   }
+  return result;
 }
