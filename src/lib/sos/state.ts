@@ -5,12 +5,19 @@ export const RESEND_MS = 30_000;
 
 /** Hiker side: "sending" until the base's receipt, then "received", then "coming". */
 export type HikerPhase = "sending" | "received" | "coming";
-export type HikerSos = { startedMs: number; lastSentMs: number; phase: HikerPhase; sends: number };
+export type HikerSos = {
+  startedMs: number;
+  lastSentMs: number;
+  phase: HikerPhase;
+  sends: number;
+  /** Sent by the "Are you OK?" check (5b-5): every resend says "no response". */
+  noResponse?: boolean;
+};
 
 const RANK: Record<HikerPhase, number> = { sending: 0, received: 1, coming: 2 };
 
-export function startSos(nowMs: number): HikerSos {
-  return { startedMs: nowMs, lastSentMs: nowMs, phase: "sending", sends: 1 };
+export function startSos(nowMs: number, noResponse = false): HikerSos {
+  return { startedMs: nowMs, lastSentMs: nowMs, phase: "sending", sends: 1, ...(noResponse ? { noResponse } : {}) };
 }
 
 export function dueToResend(s: HikerSos | null, nowMs: number): boolean {
@@ -37,6 +44,8 @@ export type BaseSos = {
   /** The base has tapped "I'm coming". */
   coming: boolean;
   sends: number;
+  /** Sent by the hiker's "Are you OK?" check, not by the hiker. */
+  noResponse?: boolean;
 };
 export type BaseSosState = {
   open: Record<string, BaseSos>;
@@ -49,6 +58,7 @@ export function onSosHeard(
   nodeId: string,
   atMs: number,
   fix?: { lat: number; lon: number },
+  noResponse = false,
 ): { state: BaseSosState; isNew: boolean } {
   const safe = state.safeAt[nodeId];
   if (safe !== undefined && atMs <= safe) return { state, isNew: false };
@@ -67,6 +77,7 @@ export function onSosHeard(
     ...(entry.lat !== undefined ? { lat: entry.lat, lon: entry.lon } : {}),
     coming: entry.coming,
     sends: entry.sends,
+    ...(prev?.noResponse || noResponse ? { noResponse: true } : {}),
   };
   return { state: { ...state, open: { ...state.open, [nodeId]: ordered } }, isNew: !prev };
 }

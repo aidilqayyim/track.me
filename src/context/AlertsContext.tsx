@@ -19,7 +19,7 @@ import { useNodes } from "@/context/NodesContext";
 import { useSync } from "@/context/SyncContext";
 import { countUnread, type LogEntry } from "@/lib/alerts/logText";
 import { clearSignalLoss, onSignalLossDismissed, setupAlertNotifications, showSignalLoss } from "@/lib/alerts/notify";
-import { idsToClearOnShow } from "@/lib/alerts/presentation";
+import { boxNotice } from "@/lib/alerts/presentation";
 import { startSiren, stopSiren } from "@/lib/alerts/siren";
 import {
   canCheck,
@@ -121,8 +121,9 @@ export function AlertsProvider({ children }: { children: ReactNode }) {
   ctx.current = { isBase, pairedAt, ownId: pairing?.nodeId, threshold: pairing?.thresholdMinutes ?? 10 };
 
   useEffect(() => {
-    if (isBase) setupAlertNotifications();
-  }, [isBase]);
+    // Base: signal-loss and SOS. Hiker: "Are you OK?" (5b-5).
+    if (pairing) setupAlertNotifications();
+  }, [pairing]);
 
   // Load the saved watch, open alerts and Log for this pairing.
   useEffect(() => {
@@ -170,6 +171,13 @@ export function AlertsProvider({ children }: { children: ReactNode }) {
     const n = nodesRef.current.find((x) => x.nodeId === nodeId);
     return n?.longName || n?.shortName || nodeId;
   };
+  // The text of each open box's notification, posted when the app is (or goes) off screen.
+  const noticeText = useRef<Record<string, { title: string; body: string }>>({});
+  const openNotice = (nodeId: string, title: string, body: string) => {
+    noticeText.current[nodeId] = { title, body };
+    const active = AppState.currentState === "active";
+    if (boxNotice("open", active, active, true) === "show") void showSignalLoss(nodeId, title, body);
+  };
 
   // Saves the Log lines and alerts for some events, in order.
   const handle = useCallback(
@@ -196,7 +204,7 @@ export function AlertsProvider({ children }: { children: ReactNode }) {
               setDialogIds((cur) => (cur.includes(e.nodeId) ? cur : [...cur, e.nodeId]));
               const n = nodesRef.current.find((x) => x.nodeId === e.nodeId);
               const where = n?.lat !== undefined && n.lon !== undefined ? ` at ${formatCoords(n.lat, n.lon)}` : "";
-              void showSignalLoss(
+              openNotice(
                 e.nodeId,
                 `${nameOf(e.nodeId)} has gone silent`,
                 `No position for ${e.threshold} min. Last heard ${timeOf(e.lastPositionMs)}${where}.`,
@@ -264,15 +272,21 @@ export function AlertsProvider({ children }: { children: ReactNode }) {
     return () => clearInterval(id);
   }, [isBase, apply]);
 
-  // The siren loops while the dialog is open and the app is on screen. Coming on screen clears
-  // the open alerts' notifications first, so their alarm sound stops before the siren starts.
-  const dialogIdsRef = useRef<string[]>([]);
-  dialogIdsRef.current = dialogIds;
+  // The siren loops while the box is open and the app is on screen; off screen, the notification
+  // rings instead (boxNotice). Leaving the screen with a box open posts its notification, and
+  // coming back clears it before the siren starts, so the two never sound together.
   useEffect(() => {
     let wasActive = AppState.currentState === "active";
     const sub = AppState.addEventListener("change", (s) => {
       const active = s === "active";
-      for (const id of idsToClearOnShow(wasActive, active, dialogIdsRef.current)) void clearSignalLoss(id);
+      for (const id of boxIdsRef.current) {
+        const notice = boxNotice("change", wasActive, active, true);
+        if (notice === "clear") void clearSignalLoss(id);
+        if (notice === "show") {
+          const t = noticeText.current[id] ?? { title: `${nameOf(id)} has gone silent`, body: "Open Track.Me to see the alert." };
+          void showSignalLoss(id, t.title, t.body);
+        }
+      }
       wasActive = active;
       setAppActive(active);
     });
@@ -309,7 +323,10 @@ export function AlertsProvider({ children }: { children: ReactNode }) {
     setDialogIds([]);
     setPreviewing(false);
   }, []);
-  const preview = useCallback(() => setPreviewing(true), []);
+  const preview = useCallback(() => {
+    setPreviewing(true);
+    noticeText.current[PREVIEW_ID] = { title: "Hiker A has gone silent (preview)", body: "No position for 10 min." };
+  }, []);
 
   const previewTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const previewMap = useCallback((stage: FlagStage) => {
@@ -330,7 +347,10 @@ export function AlertsProvider({ children }: { children: ReactNode }) {
   // Dismiss on the notification closes that hiker's alert box too.
   useEffect(() => {
     if (!isBase) return;
-    return onSignalLossDismissed((nodeId) => setDialogIds((cur) => cur.filter((id) => id !== nodeId)));
+    return onSignalLossDismissed((nodeId) => {
+      if (nodeId === PREVIEW_ID) setPreviewing(false);
+      setDialogIds((cur) => cur.filter((id) => id !== nodeId));
+    });
   }, [isBase]);
 
   const unread = countUnread(log, seenId);
@@ -378,6 +398,7 @@ export function AlertsProvider({ children }: { children: ReactNode }) {
     [apply, db, uploadNow],
   );
 
+  const boxIdsRef = useRef<string[]>([]);
   const dialog = useMemo(
     () => [
       ...openAlerts.filter((a) => dialogIds.includes(a.nodeId)),
@@ -387,6 +408,7 @@ export function AlertsProvider({ children }: { children: ReactNode }) {
     ],
     [openAlerts, dialogIds, previewing],
   );
+  boxIdsRef.current = dialog.map((a) => a.nodeId);
 
   const value = useMemo<AlertsValue>(
     () => ({ enabled: isBase, log, watch, openAlerts, dialog, dismiss, reopenDialog, showOnMap, stopWatching, preview, previewMap, mapPreview, unread, markLogRead, addLog, focusNode, focus }),

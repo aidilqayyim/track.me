@@ -13,10 +13,13 @@ export type IconName =
   | "crosshair"
   | "warning"
   | "close"
-  | "pin";
+  | "pin"
+  | "check";
 
 function Shapes({ name }: { name: IconName }) {
   switch (name) {
+    case "check":
+      return <Path d="M4 12.5 9.5 18 20 6.5" />;
     case "chat":
       return <Path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z" />;
     case "nodes":

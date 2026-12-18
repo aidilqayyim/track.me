@@ -527,6 +527,9 @@ const LOG_DOT: Record<LogEntry["kind"], string> = {
   "sos-reached": colors.info,
   "sos-coming": colors.ok,
   "sos-safe": colors.ok,
+  "sos-noresponse": colors.danger,
+  "ok-answered": colors.ok,
+  "ok-noresponse": colors.danger,
 };
 
 const SOS_STATUS: Record<HikerSos["phase"], string> = {
@@ -543,7 +546,9 @@ function SosPanel({ sos, failed, onSafe }: { sos: HikerSos; failed: boolean; onS
       <View className="flex-row items-center gap-3 px-4 py-3">
         <Icon name="warning" size={24} color="#ffffff" />
         <View className="flex-1">
-          <Text className="text-base font-extrabold text-white">SOS sent</Text>
+          <Text className="text-base font-extrabold text-white">
+            {sos.noResponse ? "SOS sent · no response" : "SOS sent"}
+          </Text>
           <Text className="text-sm text-white">{status}</Text>
           <Text className="text-xs text-white/80">
             Sent {sos.sends} {sos.sends === 1 ? "time" : "times"} · again every 30 s

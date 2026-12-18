@@ -44,3 +44,11 @@ test("a long name is cut so the text stays within 200 bytes", () => {
     assert.equal(parseSos(t)?.nodeId, "!a35af074");
   }
 });
+
+test("an SOS sent by the Are you OK? check says there was no response", () => {
+  const t = sosText("sos", HIKER, { lat: 2.99222, lon: 101.71768 }, { noResponse: true });
+  assert.equal(t, "[SOS] Hiker A (!a35af074) no response at 2.99222, 101.71768");
+  assert.deepEqual(parseSos(t), { kind: "sos", nodeId: "!a35af074", lat: 2.99222, lon: 101.71768, noResponse: true });
+  assert.equal(sosText("sos", HIKER, undefined, { noResponse: true }), "[SOS] Hiker A (!a35af074) no response. Position unknown");
+  assert.equal(parseSos(sosText("sos", HIKER))?.noResponse, undefined);
+});

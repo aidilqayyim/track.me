@@ -241,6 +241,17 @@ Found in a review of `DATABASE_SQL.md` before it was run in Supabase. All were f
 - **Clocks:** the base uses its Heltec's receive time for each SOS and SAFE, so a late copy of an old SOS can't reopen one that was closed.
 - **Status:** built, to be checked on the phones. No native rebuild needed.
 
+### 45. "Are you OK?" check: design limits
+- **Built (2026-12-18, step 5b-5), to test on the phones:** a hiker whose 5-minute average positions at the start and end of a 15-minute window are less than 50 m apart is asked "Are you OK?"; no answer in 60 s sends an SOS marked "no response". The threshold and its evidence are in `NO_MOVEMENT_THRESHOLD.md`.
+- **Needs GPS fixes:** the phone only knows its position from its Heltec's broadcasts (every 60 s). With no fix at the start or end of the window (indoors, very heavy canopy, Heltec disconnected) it can't tell, so it doesn't ask. It never sends an SOS just because GPS is missing.
+- **Not fall detection:** a hiker who falls and keeps sliding or is carried by water still "moves". The check only finds someone who has stayed in one place.
+- **Shortest check time is 10 minutes (user, 2026-12-18):** the first build allowed 5, but a 5-minute window compares the same 5 minutes of readings with itself (always 0 m), so it asked even while walking. The setting is now 10 to 60 minutes; a saved 5 is raised to 10.
+- **False alarms:** a long rest asks the question. "Pause 1 hour" in Settings stops it; it starts again by itself.
+- **Ringing on lock for every box (user, 2026-12-18):** the Signal lost and SOS boxes on the base had the same gap, and now follow the same rule: while a box is on screen only the in-app siren sounds and there is no notification; locking or leaving the app with a box open posts its notification, which rings; coming back clears it before the siren starts. When several boxes post at once, only the first rings and the rest go to a quiet channel ("alerts-quiet-v1") for 5 s, so there is never a double alarm.
+- **Silent after locking (found on the Oppo, fixed 2026-12-18):** the question was asked with the app open, so its notification was posted silently (on screen, the box and siren take over); locking the phone then stopped the siren and nothing rang. Now the notification is posted only when the app leaves the screen during the countdown, so it rings then.
+- **Phone in the background:** the question rings through the alarm notification with an "I'm OK" button. If the phone has turned off Track.Me's background service (battery settings), nothing is asked.
+- **Status:** built, to be checked on the phones. No native rebuild needed.
+
 ## Process
 
 ### 25. Template folder deleted by mistake

@@ -55,9 +55,16 @@ export function SosDialog() {
               const lon = e.lon ?? node?.lon;
               return (
                 <View key={e.nodeId} className={`gap-3 ${i > 0 ? "border-t border-line pt-3" : ""}`}>
-                  <Text className="text-xl font-extrabold text-ink" numberOfLines={1}>
-                    {name}
-                  </Text>
+                  <View className="gap-0.5">
+                    <Text className="text-xl font-extrabold text-ink" numberOfLines={1}>
+                      {name}
+                    </Text>
+                    {e.noResponse ? (
+                      <Text className="text-sm font-semibold text-danger">
+                        No response from hiker · sent by Are you OK?
+                      </Text>
+                    ) : null}
+                  </View>
                   <View className="flex-row gap-3">
                     <Fact label="SOS since" value={timeOf(e.firstMs)} />
                     <Fact label="Last SOS" value={timeOf(e.lastMs)} />

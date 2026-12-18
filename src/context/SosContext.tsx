@@ -18,7 +18,7 @@ import { useDevice } from "@/context/DeviceContext";
 import { useNodes } from "@/context/NodesContext";
 import { useSync } from "@/context/SyncContext";
 import { clearSos, onSosDismissed, showSos } from "@/lib/alerts/notify";
-import { idsToClearOnShow } from "@/lib/alerts/presentation";
+import { boxNotice } from "@/lib/alerts/presentation";
 import { startSiren, stopSiren } from "@/lib/alerts/siren";
 import { BROADCAST, encodeChannelText, textFrom } from "@/lib/mesh/textMessage";
 import { formatCoords, type MeshNode } from "@/lib/mesh/nodes";
@@ -50,8 +50,9 @@ type SosValue = {
   mine: HikerSos | null;
   /** Hiker: the last send couldn't reach the Heltec. */
   sendFailed: boolean;
-  /** Hiker: starts the SOS. False if the first send couldn't reach the Heltec (it keeps retrying). */
-  sendSos(): Promise<boolean>;
+  /** Hiker: starts the SOS. False if the first send couldn't reach the Heltec (it keeps retrying).
+   * `noResponse`: sent by the "Are you OK?" check. */
+  sendSos(opts?: { noResponse?: boolean }): Promise<boolean>;
   /** Hiker: sends "[SAFE]" and ends the SOS. False if it couldn't be sent. */
   imSafe(): Promise<boolean>;
   /** Base: open SOSes, oldest first. */
@@ -100,6 +101,15 @@ export function SosProvider({ children }: { children: ReactNode }) {
   const nameOf = (nodeId: string) => {
     const n = nodesRef.current.find((x) => x.nodeId === nodeId);
     return n?.longName || n?.shortName || nodeId;
+  };
+  // The text of each open box's notification, posted when the app is (or goes) off screen.
+  const noticeText = useRef<Record<string, { title: string; body: string }>>({
+    [PREVIEW_ID]: { title: "SOS from Hiker A (preview)", body: "Hiker A needs help at 2.99260, 101.70720." },
+  });
+  const openNotice = (nodeId: string, title: string, body: string) => {
+    noticeText.current[nodeId] = { title, body };
+    const active = AppState.currentState === "active";
+    if (boxNotice("open", active, active, true) === "show") void showSos(nodeId, title, body);
   };
 
   const save = useCallback(
@@ -193,25 +203,30 @@ export function SosProvider({ children }: { children: ReactNode }) {
     [sendToMesh, db, uploadNow],
   );
 
-  const ownSos = () => {
+  const ownSos = (noResponse = false) => {
     const c = ctx.current;
     const me = nodesRef.current.find((n) => n.nodeNum === c.myNodeNum);
     const fix = me?.lat !== undefined && me.lon !== undefined ? { lat: me.lat, lon: me.lon } : undefined;
-    return sosText("sos", { name: me?.longName || me?.shortName || c.ownId || "", nodeId: c.ownId ?? "" }, fix);
+    const subject = { name: me?.longName || me?.shortName || c.ownId || "", nodeId: c.ownId ?? "" };
+    return sosText("sos", subject, fix, { noResponse });
   };
 
   // ---------- Hiker ----------
 
-  const sendSos = useCallback(async () => {
-    const c = ctx.current;
-    if (c.role !== "hiker" || !c.ownId || mineRef.current) return true;
-    const ok = await send(ownSos());
-    const now = Date.now();
-    setMineSaved(startSos(now));
-    setSendFailed(!ok);
-    addLog({ at: iso(now), kind: "sos-sent", nodeId: c.ownId, minutes: 0, threshold: 0 });
-    return ok;
-  }, [send, setMineSaved, addLog]);
+  const sendSos = useCallback(
+    async (opts?: { noResponse?: boolean }) => {
+      const c = ctx.current;
+      if (c.role !== "hiker" || !c.ownId || mineRef.current) return true;
+      const noResponse = opts?.noResponse === true;
+      const ok = await send(ownSos(noResponse));
+      const now = Date.now();
+      setMineSaved(startSos(now, noResponse));
+      setSendFailed(!ok);
+      addLog({ at: iso(now), kind: noResponse ? "ok-noresponse" : "sos-sent", nodeId: c.ownId, minutes: 0, threshold: 0 });
+      return ok;
+    },
+    [send, setMineSaved, addLog],
+  );
 
   const imSafe = useCallback(async () => {
     const c = ctx.current;
@@ -232,7 +247,7 @@ export function SosProvider({ children }: { children: ReactNode }) {
       const now = Date.now();
       if (busy || !dueToResend(mineRef.current, now)) return;
       busy = true;
-      void send(ownSos())
+      void send(ownSos(mineRef.current?.noResponse === true))
         .then((ok) => {
           if (mineRef.current) setMineSaved(noteSent(mineRef.current, now));
           setSendFailed(!ok);
@@ -252,15 +267,21 @@ export function SosProvider({ children }: { children: ReactNode }) {
       if (fromId !== p.nodeId) return;
       if (p.kind === "sos") {
         const fix = p.lat !== undefined && p.lon !== undefined ? { lat: p.lat, lon: p.lon } : undefined;
-        const r = onSosHeard(baseRef.current, p.nodeId, atMs, fix);
+        const r = onSosHeard(baseRef.current, p.nodeId, atMs, fix, p.noResponse === true);
         if (r.state === baseRef.current) return;
         setBaseSaved(r.state);
         const entry = r.state.open[p.nodeId];
         if (r.isNew) {
-          addLog({ at: iso(atMs), kind: "sos", nodeId: p.nodeId, minutes: 0, threshold: 0 });
+          const noResponse = entry.noResponse === true;
+          addLog({ at: iso(atMs), kind: noResponse ? "sos-noresponse" : "sos", nodeId: p.nodeId, minutes: 0, threshold: 0 });
           setDialogIds((cur) => (cur.includes(p.nodeId) ? cur : [...cur, p.nodeId]));
           const where = entry.lat !== undefined && entry.lon !== undefined ? ` at ${formatCoords(entry.lat, entry.lon)}` : "";
-          void showSos(p.nodeId, `SOS from ${nameOf(p.nodeId)}`, `${nameOf(p.nodeId)} needs help${where}.`);
+          const name = nameOf(p.nodeId);
+          openNotice(
+            p.nodeId,
+            noResponse ? `No response from ${name}` : `SOS from ${name}`,
+            noResponse ? `${name} didn't answer "Are you OK?"${where}.` : `${name} needs help${where}.`,
+          );
         }
         // Answer every SOS, so the hiker learns it got through even if an answer is lost.
         await send(sosText(replyFor(entry), { name: nameOf(p.nodeId), nodeId: p.nodeId }));
@@ -352,7 +373,10 @@ export function SosProvider({ children }: { children: ReactNode }) {
   // Dismiss on the notification closes that hiker's box too.
   useEffect(() => {
     if (role !== "base") return;
-    return onSosDismissed((nodeId) => setDialogIds((cur) => cur.filter((id) => id !== nodeId)));
+    return onSosDismissed((nodeId) => {
+      if (nodeId === PREVIEW_ID) setPreviewing(false);
+      setDialogIds((cur) => cur.filter((id) => id !== nodeId));
+    });
   }, [role]);
 
   const open = useMemo(() => Object.values(base.open).sort((a, b) => a.firstMs - b.firstMs), [base]);
@@ -366,15 +390,23 @@ export function SosProvider({ children }: { children: ReactNode }) {
     ];
   }, [open, dialogIds, previewing]);
 
-  // The siren loops while the box is open and the app is on screen. Coming on screen clears the
-  // open SOSes' notifications first, so their alarm sound stops before the siren starts.
-  const dialogIdsRef = useRef<string[]>([]);
-  dialogIdsRef.current = dialogIds;
+  // The siren loops while the box is open and the app is on screen; off screen, the notification
+  // rings instead (boxNotice). Leaving the screen with a box open posts its notification, and
+  // coming back clears it before the siren starts, so the two never sound together.
+  const boxIdsRef = useRef<string[]>([]);
+  boxIdsRef.current = dialog.map((e) => e.nodeId);
   useEffect(() => {
     let wasActive = AppState.currentState === "active";
     const sub = AppState.addEventListener("change", (s) => {
       const active = s === "active";
-      for (const id of idsToClearOnShow(wasActive, active, dialogIdsRef.current)) void clearSos(id);
+      for (const id of boxIdsRef.current) {
+        const notice = boxNotice("change", wasActive, active, true);
+        if (notice === "clear") void clearSos(id);
+        if (notice === "show") {
+          const t = noticeText.current[id] ?? { title: `SOS from ${nameOf(id)}`, body: "Open Track.Me to see the SOS." };
+          void showSos(id, t.title, t.body);
+        }
+      }
       wasActive = active;
       setAppActive(active);
     });

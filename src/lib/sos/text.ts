@@ -5,7 +5,9 @@
 export type SosKind = "sos" | "received" | "coming" | "safe";
 export type SosSubject = { name: string; nodeId: string };
 export type Fix = { lat: number; lon: number };
-export type ParsedSos = { kind: SosKind; nodeId: string; lat?: number; lon?: number };
+export type ParsedSos = { kind: SosKind; nodeId: string; lat?: number; lon?: number; noResponse?: true };
+/** `noResponse`: sent by the "Are you OK?" check, not by the hiker (5b-5). */
+export type SosOptions = { noResponse?: boolean };
 
 /** The app's cap on message text (the database allows 237). */
 export const MAX_TEXT_BYTES = 200;
@@ -15,12 +17,14 @@ const KIND_OF: Record<string, SosKind> = { SOS: "sos", RECEIVED: "received", COM
 
 export const byteLength = (s: string) => new TextEncoder().encode(s).length;
 
-function build(kind: SosKind, who: string, fix?: Fix): string {
+function build(kind: SosKind, who: string, fix?: Fix, opts?: SosOptions): string {
   switch (kind) {
-    case "sos":
+    case "sos": {
+      const what = opts?.noResponse ? "no response" : "needs help";
       return fix
-        ? `[SOS] ${who} needs help at ${fix.lat.toFixed(5)}, ${fix.lon.toFixed(5)}`
-        : `[SOS] ${who} needs help. Position unknown`;
+        ? `[SOS] ${who} ${what} at ${fix.lat.toFixed(5)}, ${fix.lon.toFixed(5)}`
+        : `[SOS] ${who} ${what}. Position unknown`;
+    }
     case "received":
       return `[RECEIVED] Base got the SOS from ${who}`;
     case "coming":
@@ -30,10 +34,10 @@ function build(kind: SosKind, who: string, fix?: Fix): string {
   }
 }
 
-export function sosText(kind: SosKind, subject: SosSubject, fix?: Fix): string {
+export function sosText(kind: SosKind, subject: SosSubject, fix?: Fix, opts?: SosOptions): string {
   let name = Array.from(subject.name.trim() || subject.nodeId);
   for (;;) {
-    const text = build(kind, `${name.join("")} (${subject.nodeId})`, fix);
+    const text = build(kind, `${name.join("")} (${subject.nodeId})`, fix, opts);
     if (byteLength(text) <= MAX_TEXT_BYTES || name.length === 0) return text;
     name = name.slice(0, -1);
   }
@@ -53,6 +57,7 @@ export function parseSos(text: string): ParsedSos | null {
       out.lat = Number(at[1]);
       out.lon = Number(at[2]);
     }
+    if (/\) no response( at |\. Position unknown$)/.test(text)) out.noResponse = true;
   }
   return out;
 }

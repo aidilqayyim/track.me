@@ -71,3 +71,14 @@ test("an SOS and the base's answers count as unread", () => {
   assert.equal(countUnread(log, 0), 3);
 });
 
+
+test("Are you OK? lines", () => {
+  assert.equal(logLine(entry("sos-noresponse", 0), "Hiker A"), "Hiker A sent SOS · no response from hiker");
+  assert.equal(logLine(entry("ok-answered", 0), "Me"), "Are you OK? · answered");
+  assert.equal(logLine(entry("ok-noresponse", 0), "Me"), "No response · SOS sent");
+  const log: LogEntry[] = [
+    { ...entry("sos-noresponse", 0), id: 2 },
+    { ...entry("ok-answered", 0), id: 1 },
+  ];
+  assert.equal(countUnread(log, 0), 1);
+});

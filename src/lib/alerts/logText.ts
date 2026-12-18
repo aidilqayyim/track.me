@@ -13,10 +13,21 @@ export type LogKind =
   | "sos-sent"
   | "sos-reached"
   | "sos-coming"
-  | "sos-safe";
+  | "sos-safe"
+  // "Are you OK?" (5b-5): the base's line for an SOS the check sent, and the hiker's own lines.
+  | "sos-noresponse"
+  | "ok-answered"
+  | "ok-noresponse";
 
 /** Lines that light the unread dot on the Log button. */
-const UNREAD_KINDS: ReadonlySet<LogKind> = new Set<LogKind>(["silent", "raised", "sos", "sos-reached", "sos-coming"]);
+const UNREAD_KINDS: ReadonlySet<LogKind> = new Set<LogKind>([
+  "silent",
+  "raised",
+  "sos",
+  "sos-reached",
+  "sos-coming",
+  "sos-noresponse",
+]);
 
 /** One saved Log line. `minutes` is the milestone, the threshold, or how long it was silent. */
 export type LogEntry = {
@@ -52,6 +63,12 @@ export function logLine(e: LogEntry, name: string): string {
       return "Base responded · help is coming";
     case "sos-safe":
       return "You marked yourself safe";
+    case "sos-noresponse":
+      return `${name} sent SOS · no response from hiker`;
+    case "ok-answered":
+      return "Are you OK? · answered";
+    case "ok-noresponse":
+      return "No response · SOS sent";
   }
 }
 

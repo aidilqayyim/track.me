@@ -72,3 +72,11 @@ test("safe closes the SOS; an older SOS heard late doesn't reopen it", () => {
   assert.equal(onSosHeard(s.state, HIKER, T0 + 120_000).isNew, true);
   assert.equal(onSafeHeard(EMPTY, HIKER, T0).wasOpen, false);
 });
+
+test("an SOS from the Are you OK? check is marked on both phones", () => {
+  assert.deepEqual(startSos(T0, true), { startedMs: T0, lastSentMs: T0, phase: "sending", sends: 1, noResponse: true });
+  const a = onSosHeard(EMPTY, HIKER, T0, undefined, true).state;
+  assert.equal(a.open[HIKER].noResponse, true);
+  // Stays marked when later copies arrive.
+  assert.equal(onSosHeard(a, HIKER, T0 + 30_000).state.open[HIKER].noResponse, true);
+});
