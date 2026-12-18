@@ -39,6 +39,10 @@ export function createRemote(): Remote | null {
       ),
     insertAlerts: (rows) =>
       safely(() => supabase.from("alerts").upsert(rows, { onConflict: "node_id,raised_at", ignoreDuplicates: true })),
+    insertMessages: (rows) =>
+      safely(() =>
+        supabase.from("messages").upsert(rows, { onConflict: "sender_node_id,packet_id", ignoreDuplicates: true }),
+      ),
     // Its own update: an ignored duplicate never overwrites resolved_at (section 7).
     resolveAlert: (a) =>
       safely(() =>

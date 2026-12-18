@@ -7,7 +7,10 @@ import type { CacheWrite, NodePatch } from "@/lib/sync/rows";
 import {
   INSERT_ALERT,
   INSERT_LOG,
+  INSERT_MESSAGE,
   INSERT_POSITION,
+  PENDING_MESSAGES,
+  messageParams,
   MARK_ALERT_DONE,
   MIGRATIONS,
   PENDING_ALERTS,
@@ -19,7 +22,7 @@ import {
   positionParams,
 } from "@/lib/sync/schema";
 import { createSerial } from "@/lib/sync/serial";
-import type { AlertRow, LocalNode, LocalPosition, SyncStore } from "@/lib/sync/uploader";
+import type { AlertRow, LocalNode, LocalPosition, MessageRow, SyncStore } from "@/lib/sync/uploader";
 
 export type SyncCounts = { pending: number; done: number; parked: number };
 
@@ -32,6 +35,8 @@ export interface SyncDb extends SyncStore {
   raiseAlert(a: AlertRow): Promise<void>;
   resolveAlert(nodeId: string, raisedAt: string, resolvedAt: string): Promise<void>;
   openAlerts(): Promise<AlertRow[]>;
+  /** True if the message is new (not a replay or repeat of a stored one). */
+  addMessage(m: MessageRow): Promise<boolean>;
   addLog(e: Omit<LogEntry, "id">): Promise<void>;
   /** Newest first. */
   logSince(iso: string): Promise<LogEntry[]>;
@@ -200,6 +205,33 @@ export async function openSyncDb(): Promise<SyncDb> {
           error,
           a.node_id,
           a.raised_at,
+        ]),
+      );
+    },
+
+    addMessage: (m) => write(async () => (await db.runAsync(INSERT_MESSAGE, messageParams(m))).changes > 0),
+
+    async pendingMessages(limit) {
+      return db.getAllAsync<MessageRow>(PENDING_MESSAGES, [limit]);
+    },
+
+    async markMessagesDone(rows) {
+      await write(async () => {
+        for (const m of rows) {
+          await db.runAsync("UPDATE messages SET sync = 'done' WHERE sender_node_id = ? AND packet_id = ?", [
+            m.sender_node_id,
+            m.packet_id,
+          ]);
+        }
+      });
+    },
+
+    async parkMessage(m, error) {
+      await write(() =>
+        db.runAsync("UPDATE messages SET sync = 'parked', error = ? WHERE sender_node_id = ? AND packet_id = ?", [
+          error,
+          m.sender_node_id,
+          m.packet_id,
         ]),
       );
     },

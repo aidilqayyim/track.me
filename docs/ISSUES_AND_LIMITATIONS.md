@@ -194,6 +194,7 @@ Found in a review of `DATABASE_SQL.md` before it was run in Supabase. All were f
 - **Cause:** the base phone was on the guest Wi-Fi `PutraFiber_Guest`, which Android marked as a captive portal. Until someone signs in, that network answers secure connections with its own certificate, so the phone rejects them. The server's real certificate checked out from the PC.
 - **Handling:** sign in to the Wi-Fi (or use mobile data). The offline map avoids the problem in the field. The same block also stops Supabase uploads until sign-in.
 - **Status:** worked around.
+- **Notice instead of red errors (user, 2026-12-18):** with no internet (or a captive portal) MapLibre printed these download failures as red errors in the terminal. The Map now takes them (`LogManager.onLog`, matched by `isMapNetworkError` in `src/lib/mapNetwork.ts`) and shows "No internet · showing the saved offline map" while the phone is offline or for a minute after a failed download. Other MapLibre messages still print. Since 2026-12-18 this is a grey bar at the top of every tab (`src/components/TopBars.tsx`, failures tracked in `src/lib/mapFailures.ts`), not a card on the Map.
 
 ### 40. Offline map changed to a MapLibre offline pack
 - **Why (2026-12-16):** the downloaded Protomaps map looked plainer than the online Liberty map, and their data layouts differ, so the Liberty style can't be pointed at the Protomaps file.
@@ -225,11 +226,20 @@ Found in a review of `DATABASE_SQL.md` before it was run in Supabase. All were f
 ### 43. Signal-loss alert: design limits
 - **Built (2026-12-17, step 5b-2):** the base watches nodes that sent a position since pairing and raises an alert after the threshold with no new position.
 - **Silent while locked (found and fixed 2026-12-17):** the first build posted the alert notification as silent (Android group key `silent`), so the siren was only heard on opening the app. The notification handler told Android "no sound" because the in-app siren takes over while the app is open, but the background service keeps the JS running while locked, so the handler ran then too. It now goes quiet only when `AppState` is `active` (`src/lib/alerts/presentation.ts`).
+- **Two sirens on unlock (found and fixed 2026-12-18):** unlocking while the notification's siren was still playing started the in-app siren on top of it. Now, when the app comes on screen with an alert or SOS box open, it clears that box's notification first (which stops its sound), and the in-app siren takes over (`idsToClearOnShow` in `src/lib/alerts/presentation.ts`). The red top bar still shows the open alert.
 - **Sound:** in the background the notification channel plays the siren as an alarm sound, so it rings on silent. Android fixes a channel's sound when it is first created, so changing the sound later needs a new channel ID (`signal-loss-v1` in `src/lib/alerts/notify.ts`). While the app is open the siren loops through the media volume, so it is quiet if the media volume is turned down.
 - **Silence means no position:** a hiker whose Heltec loses its GPS fix but still sends telemetry counts as silent, which matches the brief ("no new position").
 - **Devices switched off on purpose:** the base can't tell this from lost signal, so it would alarm. The base taps "Stop watching" on the node's info card when a hiker checks in or hands the device in. In Supabase that resolve looks the same as "heard again".
-- **Paused without the base's own link:** while the base phone is not connected to its Heltec, nothing can be known, so no milestones are logged. Checks restart one minute after it reconnects. A long base outage therefore shows one catch-up line (for example straight to "alert raised") instead of a line for every minute.
-- **Status:** built, to be checked on the phones. Needs a native rebuild.
+- **Paused without the base's own link:** while the base phone is not connected to its Heltec, nothing can be known, so no milestones are logged. Seen on 2026-12-18 as "last heard 5 min ago but no Reconnecting"; since then the base's Map shows "Not connected to your device · alerts paused" while it lasts. Checks restart one minute after it reconnects. A long base outage therefore shows one catch-up line (for example straight to "alert raised") instead of a line for every minute.
+- **Status:** built and phone-tested (2026-12-17), committed in bbcba40.
+
+### 44. Emergency (SOS): design limits
+- **Built (2026-12-17, step 5b-4), to test on the phones:** the hiker's emergency button sends `[SOS] <name> (<id>) needs help at <lat>, <lon>` on channel 0 every 30 s until "I'm safe" (`[SAFE] ...`). The base answers every SOS it hears with `[RECEIVED] ...`, or `[COMING] ...` once "I'm coming" is tapped.
+- **"Reached base station" means the base app got it (user chose option b):** it is the base app's automatic answer, not the firmware's delivery receipt, so no base ID is needed in the pairing QR. If that answer is lost on the way back, the hiker keeps "Sending…" until the next SOS gets one, because the base answers every SOS.
+- **On the shared channel:** every device with the channel key, including the official Meshtastic app, can read the SOS. Other hikers' Track.Me ignores it (the base is the hub) but still stores and uploads it.
+- **Needs the base connected:** a base phone that is not connected to its Heltec hears nothing and can't answer. The Heltec replays what it heard when the phone reconnects; a replayed SOS is handled once (rows are stored once per sender and packet ID).
+- **Clocks:** the base uses its Heltec's receive time for each SOS and SAFE, so a late copy of an old SOS can't reopen one that was closed.
+- **Status:** built, to be checked on the phones. No native rebuild needed.
 
 ## Process
 

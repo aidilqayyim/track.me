@@ -1,6 +1,7 @@
 // SQL for the local cache. Plain strings and parameter lists, so Node's test runner can
 // check them against node:sqlite.
 import type { NodePatch, PositionRow } from "@/lib/sync/rows";
+import type { MessageRow } from "@/lib/sync/uploader";
 
 /** Migration N sets PRAGMA user_version to N + 1. Phases 5 and 6 append their tables. */
 export const MIGRATIONS = [
@@ -40,6 +41,17 @@ export const MIGRATIONS = [
   );
   CREATE INDEX log_entries_at ON log_entries (at);
   CREATE TABLE app_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+  `,
+  // Phase 5b-4: messages sent or heard (only SOS messages for now), queued for upload.
+  `
+  CREATE TABLE messages (
+    sender_node_id TEXT NOT NULL, packet_id INTEGER NOT NULL,
+    to_node_id TEXT, channel_index INTEGER, message_type TEXT NOT NULL, text TEXT NOT NULL,
+    status TEXT, sent_at TEXT NOT NULL, received_at TEXT,
+    sync TEXT NOT NULL DEFAULT 'pending', error TEXT,
+    PRIMARY KEY (sender_node_id, packet_id)
+  );
+  CREATE INDEX messages_sync ON messages (sync, sent_at);
   `,
 ];
 
@@ -140,3 +152,23 @@ export const SELECT_LOG_SINCE = `
 SELECT id, at, kind, node_id AS nodeId, minutes, threshold FROM log_entries
 WHERE at >= ? ORDER BY at DESC, id DESC LIMIT 200
 `;
+
+// Messages: stored once per (sender, packet ID), so a replayed or repeated packet is ignored.
+const MESSAGE_COLUMNS =
+  "packet_id, sender_node_id, to_node_id, channel_index, message_type, text, status, sent_at, received_at";
+
+export const INSERT_MESSAGE = `INSERT OR IGNORE INTO messages (${MESSAGE_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+
+export const PENDING_MESSAGES = `SELECT ${MESSAGE_COLUMNS} FROM messages WHERE sync = 'pending' ORDER BY sent_at LIMIT ?`;
+
+export const messageParams = (m: MessageRow): SqlValue[] => [
+  m.packet_id,
+  m.sender_node_id,
+  m.to_node_id,
+  m.channel_index,
+  m.message_type,
+  m.text,
+  m.status,
+  m.sent_at,
+  m.received_at,
+];

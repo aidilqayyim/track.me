@@ -1,4 +1,4 @@
-// Upload queue (DATABASE_SQL.md section 7): nodes first, then positions, then alerts, in
+// Upload queue (DATABASE_SQL.md section 7): nodes first, then positions, messages and alerts, in
 // batches with row-by-row retry on a failed batch and one action per error code. Alert
 // resolves that happen after an alert's upload go as their own update.
 // Imports types only, so Node's test runner can load it.
@@ -21,6 +21,20 @@ export type AlertRow = {
   raised_by: string;
 };
 
+/** A `messages` row as stored on the phone. Key order is fixed. */
+export type MessageRow = {
+  packet_id: number;
+  sender_node_id: string;
+  to_node_id: string | null;
+  channel_index: number | null;
+  message_type: "chat" | "alert" | "sos";
+  text: string;
+  status: "pending" | "sent" | "delivered" | "failed" | null;
+  sent_at: string;
+  received_at: string | null;
+};
+export type MessageUpload = MessageRow & { uploaded_by: string };
+
 export interface SyncStore {
   pendingNodes(): Promise<LocalNode[]>;
   getNode(nodeId: string): Promise<LocalNode | null>;
@@ -36,6 +50,9 @@ export interface SyncStore {
   pendingResolves(): Promise<AlertRow[]>;
   markResolveDone(a: AlertRow): Promise<void>;
   parkResolve(a: AlertRow, error: string): Promise<void>;
+  pendingMessages(limit: number): Promise<MessageRow[]>;
+  markMessagesDone(rows: MessageRow[]): Promise<void>;
+  parkMessage(m: MessageRow, error: string): Promise<void>;
 }
 
 export interface Remote {
@@ -43,6 +60,7 @@ export interface Remote {
   insertPositions(rows: PositionUpload[]): Promise<RemoteResult>;
   insertAlerts(rows: AlertRow[]): Promise<RemoteResult>;
   resolveAlert(a: AlertRow): Promise<RemoteResult>;
+  insertMessages(rows: MessageUpload[]): Promise<RemoteResult>;
 }
 
 export type RunResult = { ok: boolean; uploaded: number; parked: number; error?: string };
@@ -89,6 +107,19 @@ const toAlertUpload = (a: AlertRow): AlertRow => ({
   resolved_at: a.resolved_at,
   threshold_minutes: a.threshold_minutes,
   raised_by: a.raised_by,
+});
+
+const toMessageUpload = (m: MessageRow, uploadedBy: string): MessageUpload => ({
+  packet_id: m.packet_id,
+  sender_node_id: m.sender_node_id,
+  to_node_id: m.to_node_id,
+  channel_index: m.channel_index,
+  message_type: m.message_type,
+  text: m.text,
+  status: m.status,
+  sent_at: m.sent_at,
+  received_at: m.received_at,
+  uploaded_by: uploadedBy,
 });
 
 /** One kind of row: how to read, send and settle it. */
@@ -196,7 +227,19 @@ export async function runUpload(
   });
   if (positionsErr) return stop(positionsErr);
 
-  // Step 3: alerts, then resolves of alerts uploaded while still open.
+  // Step 3: messages.
+  const messagesErr = await drain<MessageRow, MessageUpload>({
+    next: (limit) => store.pendingMessages(limit),
+    toUpload: (m) => toMessageUpload(m, ownNodeId),
+    insert: (rows) => remote.insertMessages(rows),
+    markDone: (items) => store.markMessagesDone(items),
+    park: (m, error) => store.parkMessage(m, error),
+    refs: (row) => [row.sender_node_id, ...(row.to_node_id ? [row.to_node_id] : []), row.uploaded_by],
+    label: (row) => `Message ${row.sender_node_id}/${row.packet_id}`,
+  });
+  if (messagesErr) return stop(messagesErr);
+
+  // Step 4: alerts, then resolves of alerts uploaded while still open.
   const alertsErr = await drain<AlertRow, AlertRow>({
     next: (limit) => store.pendingAlerts(limit),
     toUpload: toAlertUpload,

@@ -1,6 +1,22 @@
 // Wording for the Map's Log. Pure, so it can be tested.
 
-export type LogKind = "silent" | "raised" | "heard" | "stopped";
+export type LogKind =
+  | "silent"
+  | "raised"
+  | "heard"
+  | "stopped"
+  // SOS on the base (5b-4).
+  | "sos"
+  | "coming"
+  | "safe"
+  // SOS on the hiker's own phone.
+  | "sos-sent"
+  | "sos-reached"
+  | "sos-coming"
+  | "sos-safe";
+
+/** Lines that light the unread dot on the Log button. */
+const UNREAD_KINDS: ReadonlySet<LogKind> = new Set<LogKind>(["silent", "raised", "sos", "sos-reached", "sos-coming"]);
 
 /** One saved Log line. `minutes` is the milestone, the threshold, or how long it was silent. */
 export type LogEntry = {
@@ -22,6 +38,20 @@ export function logLine(e: LogEntry, name: string): string {
       return `${name} heard again after ${e.minutes} min`;
     case "stopped":
       return `${name} checked in · stopped watching`;
+    case "sos":
+      return `${name} sent SOS`;
+    case "coming":
+      return `I'm coming sent to ${name}`;
+    case "safe":
+      return `${name} is safe`;
+    case "sos-sent":
+      return "You sent SOS";
+    case "sos-reached":
+      return "SOS reached base station";
+    case "sos-coming":
+      return "Base responded · help is coming";
+    case "sos-safe":
+      return "You marked yourself safe";
   }
 }
 
@@ -30,7 +60,8 @@ export function liveSuffix(minutes: number, threshold: number): string {
   return minutes <= threshold ? ` · now ${minutes}/${threshold}` : ` · now ${minutes} min`;
 }
 
-/** Silent and alert lines newer than `seenId`, the newest line seen when the Log was last open. */
+/** Silent, alert and SOS lines newer than `seenId`, the newest line seen when the Log was last open. */
 export function countUnread(entries: LogEntry[], seenId: number): number {
-  return entries.filter((e) => e.id > seenId && (e.kind === "silent" || e.kind === "raised")).length;
+  return entries.filter((e) => e.id > seenId && UNREAD_KINDS.has(e.kind)).length;
 }
+

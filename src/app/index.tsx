@@ -18,12 +18,14 @@ import { MAP_SHADOW, MapControl } from "@/components/ui/MapControl";
 import { PressableScale } from "@/components/ui/PressableScale";
 import { Text } from "@/components/ui/Text";
 import { colors } from "@/components/ui/theme";
-import { useAlerts } from "@/context/AlertsContext";
+import { useAlerts, type FlagStage } from "@/context/AlertsContext";
 import { useDevice } from "@/context/DeviceContext";
 import { useNodes } from "@/context/NodesContext";
 import { usePositionRequest, type ActiveRequest } from "@/context/PositionRequestContext";
+import { useSos } from "@/context/SosContext";
 import { liveSuffix, logLine, type LogEntry } from "@/lib/alerts/logText";
-import { silentMinutes, stageOf, type Stage } from "@/lib/alerts/watch";
+import { silentMinutes, stageOf } from "@/lib/alerts/watch";
+import type { HikerSos } from "@/lib/sos/state";
 import { nodeStatus, type MeshNode, type NodeStatus } from "@/lib/mesh/nodes";
 import { MAP_STYLE_URL } from "@/lib/offlineArea";
 
@@ -51,14 +53,17 @@ export default function MapScreen() {
   const { pairing } = useDevice();
   const alerts = useAlerts();
   const alerted = useMemo(() => new Set(alerts.openAlerts.map((a) => a.nodeId)), [alerts.openAlerts]);
-  // Silent from 1/threshold, lost once its alert is raised. Red on the map either way.
+  const sos = useSos();
+  const sosOpen = useMemo(() => new Set(sos.open.map((e) => e.nodeId)), [sos.open]);
+  // An open SOS first, then silent from 1/threshold, lost once its alert is raised. Red either way.
   const stageFor = useCallback(
-    (nodeId: string): Stage => {
+    (nodeId: string): FlagStage | "ok" => {
       if (alerts.mapPreview?.nodeId === nodeId) return alerts.mapPreview.stage;
+      if (sosOpen.has(nodeId)) return "sos";
       if (alerted.has(nodeId)) return "lost";
       return stageOf(alerts.watch[nodeId]) === "ok" ? "ok" : "silent";
     },
-    [alerted, alerts.watch, alerts.mapPreview],
+    [alerted, sosOpen, alerts.watch, alerts.mapPreview],
   );
   const insets = useSafeAreaInsets();
   const bottomSpace = useTabBarSpace();
@@ -96,6 +101,10 @@ export default function MapScreen() {
   );
 
   const flagged = nodes.filter((n) => n.lat !== undefined && n.lon !== undefined && stageFor(n.nodeId) !== "ok");
+  // An SOS from a hiker this phone has no position for: mark the position sent inside the SOS.
+  const sosOnly = sos.open.filter(
+    (e) => e.lat !== undefined && e.lon !== undefined && !flagged.some((n) => n.nodeId === e.nodeId),
+  );
 
   // Request position: centre on the node when a request starts, and on its new fix when it succeeds.
   const { active, request } = usePositionRequest();
@@ -179,6 +188,33 @@ export default function MapScreen() {
     if (logOpen) markLogRead();
   }, [logOpen, markLogRead]);
 
+  // Hiker: the emergency button asks first, then sends to the base every 30 s until "I'm safe".
+  const confirmSos = () =>
+    Alert.alert("Send emergency to base?", "Your position goes to the base every 30 seconds until you tap I'm safe.", [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "Send SOS",
+        style: "destructive",
+        onPress: () => {
+          void sos.sendSos().then((ok) => {
+            if (!ok) showNotice("Can't reach your device. Retrying every 30 s");
+          });
+        },
+      },
+    ]);
+  const confirmSafe = () =>
+    Alert.alert("Are you safe?", "This tells the base you're safe and stops the SOS.", [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "I'm safe",
+        onPress: () => {
+          void sos.imSafe().then((ok) => {
+            if (!ok) Alert.alert("Couldn't send", "Connect to your device, then tap I'm safe again.");
+          });
+        },
+      },
+    ]);
+
   const togglePanel = (p: Exclude<Panel, null>) => {
     setSelected(null);
     setPanel((cur) => (cur === p ? null : p));
@@ -192,7 +228,7 @@ export default function MapScreen() {
   const topMessage =
     notice ??
     (base.kind === "blank"
-      ? "No internet and no offline map. Download the map on the Connect tab."
+      ? "No offline map saved. Download it on the Connect tab."
       : nodes.length === 0
         ? "No nodes yet. Pair your device on the Connect tab."
         : null);
@@ -255,7 +291,12 @@ export default function MapScreen() {
               setSelected(n.nodeNum);
             }}
           >
-            <StageMark stage={stageFor(n.nodeId) as Exclude<Stage, "ok">} />
+            <StageMark stage={stageFor(n.nodeId) as FlagStage} />
+          </Marker>
+        ))}
+        {sosOnly.map((e) => (
+          <Marker key={`sos-${e.nodeId}`} id={`sos-${e.nodeId}`} lngLat={[e.lon!, e.lat!]}>
+            <StageMark stage="sos" />
           </Marker>
         ))}
         {active && requestedLngLat && (
@@ -275,6 +316,7 @@ export default function MapScreen() {
 
       {/* Messages at the top, under the logo. */}
       <View pointerEvents="box-none" style={{ top: insets.top + 80 }} className="absolute left-4 right-4 items-center gap-2">
+        {isHiker && sos.mine && <SosPanel sos={sos.mine} failed={sos.sendFailed} onSafe={confirmSafe} />}
         {/* Node with no known position: show the request status here instead. */}
         {active && !requestedLngLat && <RequestStatus phase={active.phase} />}
         {topMessage && (
@@ -305,13 +347,8 @@ export default function MapScreen() {
           </View>
           <View style={{ bottom: bottomSpace }} className="absolute right-4 gap-3">
             <MapControl icon="crosshair" label="Centre on me" color="#7c3aed" onPress={centreOnMe} />
-            {isHiker && (
-              <MapControl
-                icon="warning"
-                label="Emergency"
-                color={colors.danger}
-                onPress={() => showNotice("The emergency alert isn't available yet")}
-              />
+            {isHiker && !sos.mine && (
+              <MapControl icon="warning" label="Emergency" color={colors.danger} onPress={confirmSos} />
             )}
           </View>
         </>
@@ -350,7 +387,7 @@ export default function MapScreen() {
                 {alerts.enabled && (
                   <View className="flex-row items-center gap-1.5">
                     <View style={{ backgroundColor: colors.danger }} className="h-2.5 w-2.5 rounded-full" />
-                    <Text className="text-xs text-muted">Signal lost</Text>
+                    <Text className="text-xs text-muted">Signal lost / SOS</Text>
                   </View>
                 )}
               </View>
@@ -393,6 +430,7 @@ export default function MapScreen() {
                 nodes={nodes}
                 // Past the threshold no more lines are added, so the alert line counts on.
                 live={(e) => {
+                  if (e.kind === "sos") return sosOpen.has(e.nodeId) ? " · still sending" : "";
                   const w = alerts.watch[e.nodeId];
                   if (e.kind !== "raised" || !w || w.alertRaisedMs === undefined) return "";
                   const m = silentMinutes(w, nowSec * 1000);
@@ -416,8 +454,8 @@ const RED = colors.danger;
 const HALO = { textShadowColor: "#ffffff", textShadowRadius: 4, textShadowOffset: { width: 0, height: 0 } };
 
 /** Drawn over a red dot: a pulsing ring and "Reconnecting…" while silent; two rings and
- * "Signal Lost" once the alert is raised. The box is centred on the dot. */
-function StageMark({ stage }: { stage: Exclude<Stage, "ok"> }) {
+ * "Signal Lost" once the alert is raised, or "SOS" for an open SOS. The box is centred on the dot. */
+function StageMark({ stage }: { stage: FlagStage }) {
   const pulse = useRef(new Animated.Value(0)).current;
   const [dots, setDots] = useState(1);
   useEffect(() => {
@@ -469,7 +507,7 @@ function StageMark({ stage }: { stage: Exclude<Stage, "ok"> }) {
           </Text>
         ) : (
           <Text style={[HALO, { color: RED }]} className="text-sm font-extrabold">
-            Signal Lost
+            {stage === "sos" ? "SOS" : "Signal Lost"}
           </Text>
         )}
       </View>
@@ -482,7 +520,47 @@ const LOG_DOT: Record<LogEntry["kind"], string> = {
   raised: colors.danger,
   heard: colors.ok,
   stopped: colors.muted,
+  sos: colors.danger,
+  coming: colors.info,
+  safe: colors.ok,
+  "sos-sent": colors.danger,
+  "sos-reached": colors.info,
+  "sos-coming": colors.ok,
+  "sos-safe": colors.ok,
 };
+
+const SOS_STATUS: Record<HikerSos["phase"], string> = {
+  sending: "Sending to base…",
+  received: "Reached base station",
+  coming: "Base responded · help is coming",
+};
+
+/** Hiker: the SOS being sent, its status and "I'm safe". */
+function SosPanel({ sos, failed, onSafe }: { sos: HikerSos; failed: boolean; onSafe(): void }) {
+  const status = failed && sos.phase === "sending" ? "Can't reach your device · retrying" : SOS_STATUS[sos.phase];
+  return (
+    <View style={MAP_SHADOW} className="w-full max-w-[420px] overflow-hidden rounded-2xl bg-danger">
+      <View className="flex-row items-center gap-3 px-4 py-3">
+        <Icon name="warning" size={24} color="#ffffff" />
+        <View className="flex-1">
+          <Text className="text-base font-extrabold text-white">SOS sent</Text>
+          <Text className="text-sm text-white">{status}</Text>
+          <Text className="text-xs text-white/80">
+            Sent {sos.sends} {sos.sends === 1 ? "time" : "times"} · again every 30 s
+          </Text>
+        </View>
+        <PressableScale
+          accessibilityRole="button"
+          accessibilityLabel="I'm safe"
+          onPress={onSafe}
+          className="min-h-[44px] items-center justify-center rounded-xl bg-white px-4"
+        >
+          <Text className="text-sm font-bold text-danger">I'm safe</Text>
+        </PressableScale>
+      </View>
+    </View>
+  );
+}
 
 const clock = (at: string) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 

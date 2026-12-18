@@ -173,9 +173,15 @@ test("NODEINFO_APP and TELEMETRY_APP give node patches", () => {
   });
 });
 
-test("other messages give nothing", () => {
+test("a text message marks its sender heard, so the sender exists when the message uploads", () => {
   const text = packet(Portnums.PortNum.TEXT_MESSAGE_APP, new TextEncoder().encode("hi"));
-  assert.deepEqual(rowsFromRadio(text, NOW_MS), {});
+  const w = rowsFromRadio(text, NOW_MS);
+  assert.equal(w.node?.nodeId, "!a1b2c3d4");
+  assert.equal(w.node?.nodeNum, NODE);
+  assert.equal(w.position, undefined);
+});
+
+test("other messages give nothing", () => {
   const myInfo = from({ case: "myInfo", value: create(Mesh.MyNodeInfoSchema, { myNodeNum: 5 }) });
   assert.deepEqual(rowsFromRadio(myInfo, NOW_MS), {});
   const broken = packet(Portnums.PortNum.POSITION_APP, new Uint8Array([0xff, 0xff, 0xff]));

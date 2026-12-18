@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/Button";
 import { Card, Hint, Row, Screen } from "@/components/ui/layout";
 import { Text } from "@/components/ui/Text";
 import { useAlerts } from "@/context/AlertsContext";
+import { useSos } from "@/context/SosContext";
 import { useSync } from "@/context/SyncContext";
 
 const timeOf = (iso: string) =>
@@ -52,11 +53,12 @@ function BackgroundCard() {
   );
 }
 
-/** Dev builds only: shows the signal-loss alert and map styles without waiting 10 minutes. */
+/** Dev builds only: shows the signal-loss and SOS boxes and map styles without waiting. */
 function PreviewCard() {
   const { preview, previewMap } = useAlerts();
+  const sos = useSos();
   if (!__DEV__) return null;
-  const onMap = (stage: "silent" | "lost") => {
+  const onMap = (stage: "silent" | "lost" | "sos") => {
     if (!previewMap(stage)) Alert.alert("No node on the map yet", "Wait until a node has a GPS position.");
   };
   return (
@@ -64,6 +66,8 @@ function PreviewCard() {
       <Button label="Show signal-lost alert" tone="danger" icon="warning" onPress={preview} />
       <Button label="Map: Reconnecting…" tone="plain" icon="map" onPress={() => onMap("silent")} />
       <Button label="Map: Signal Lost" tone="plain" icon="map" onPress={() => onMap("lost")} />
+      <Button label="Show SOS box" tone="danger" icon="warning" onPress={sos.preview} />
+      <Button label="Map: SOS" tone="plain" icon="map" onPress={() => onMap("sos")} />
       <Hint>The map styles show on a node for 30 seconds.</Hint>
     </Card>
   );

@@ -1,6 +1,7 @@
 // Signal-loss alert on the base phone (Phase 5b-2). Watches every node that has sent a position
 // since pairing, writes the Map's Log, raises and resolves `alerts` rows, and drives the
-// siren, the dialog and the notification. Hiker phones get an empty, inactive context.
+// siren, the dialog and the notification. The Log itself is on both phones: hikers' SOS lines
+// (5b-4) go in it too.
 import { router } from "expo-router";
 import {
   createContext,
@@ -18,6 +19,7 @@ import { useNodes } from "@/context/NodesContext";
 import { useSync } from "@/context/SyncContext";
 import { countUnread, type LogEntry } from "@/lib/alerts/logText";
 import { clearSignalLoss, onSignalLossDismissed, setupAlertNotifications, showSignalLoss } from "@/lib/alerts/notify";
+import { idsToClearOnShow } from "@/lib/alerts/presentation";
 import { startSiren, stopSiren } from "@/lib/alerts/siren";
 import {
   canCheck,
@@ -37,6 +39,9 @@ const CHECK_MS = 15_000;
 const STATE_KEY = "watch";
 const SEEN_KEY = "logSeen";
 const PREVIEW_MAP_MS = 30_000;
+
+/** How the Map flags a node: silent ("Reconnecting…"), lost ("Signal Lost") or an open SOS. */
+export type FlagStage = Exclude<Stage, "ok"> | "sos";
 
 export type OpenAlert = {
   nodeId: string;
@@ -66,13 +71,17 @@ type AlertsValue = {
   /** Dev only: opens the alert with sample data, without saving anything. */
   preview(): void;
   /** Dev only: draws a node on the Map as silent or lost for 30 s. False if no node has a position. */
-  previewMap(stage: Exclude<Stage, "ok">): boolean;
+  previewMap(stage: FlagStage): boolean;
   /** The node the Map preview is drawing, if any. */
-  mapPreview: { nodeId: string; stage: Exclude<Stage, "ok"> } | null;
+  mapPreview: { nodeId: string; stage: FlagStage } | null;
   /** Silent and alert lines the base hasn't seen in the Log yet. */
   unread: number;
   /** The Log is open: everything in it is seen. */
   markLogRead(): void;
+  /** Adds a Log line (SOS, 5b-4) and refreshes the Log. */
+  addLog(e: Omit<LogEntry, "id">): void;
+  /** Switches to the Map and centres on the node. */
+  focusNode(nodeId: string): void;
   /** The Map centres on and selects this node when `seq` changes. */
   focus: { nodeId: string; seq: number } | null;
 };
@@ -124,14 +133,14 @@ export function AlertsProvider({ children }: { children: ReactNode }) {
     setOpenAlerts([]);
     setDialogIds([]);
     setSeenId(0);
-    if (!isBase || !pairedAt) return;
+    if (!pairedAt) return;
     let cancelled = false;
     (async () => {
       const d = await db;
       let state: WatchState = {};
       try {
         const saved = JSON.parse((await d.getState(STATE_KEY)) ?? "null") as { pairedAt: string; state: WatchState } | null;
-        if (saved?.pairedAt === pairedAt) state = saved.state;
+        if (isBase && saved?.pairedAt === pairedAt) state = saved.state;
       } catch {
         // Start fresh.
       }
@@ -142,7 +151,7 @@ export function AlertsProvider({ children }: { children: ReactNode }) {
       } catch {
         // Nothing seen yet.
       }
-      const opens = (await d.openAlerts()).filter((a) => a.raised_at >= pairedAt);
+      const opens = isBase ? (await d.openAlerts()).filter((a) => a.raised_at >= pairedAt) : [];
       const entries = await d.logSince(pairedAt);
       if (cancelled) return;
       watchRef.current = state;
@@ -255,17 +264,46 @@ export function AlertsProvider({ children }: { children: ReactNode }) {
     return () => clearInterval(id);
   }, [isBase, apply]);
 
-  // The siren loops while the dialog is open and the app is on screen.
+  // The siren loops while the dialog is open and the app is on screen. Coming on screen clears
+  // the open alerts' notifications first, so their alarm sound stops before the siren starts.
+  const dialogIdsRef = useRef<string[]>([]);
+  dialogIdsRef.current = dialogIds;
   useEffect(() => {
-    const sub = AppState.addEventListener("change", (s) => setAppActive(s === "active"));
+    let wasActive = AppState.currentState === "active";
+    const sub = AppState.addEventListener("change", (s) => {
+      const active = s === "active";
+      for (const id of idsToClearOnShow(wasActive, active, dialogIdsRef.current)) void clearSignalLoss(id);
+      wasActive = active;
+      setAppActive(active);
+    });
     return () => sub.remove();
   }, []);
   const sirenOn = (dialogIds.length > 0 || previewing) && appActive;
   useEffect(() => {
-    if (sirenOn) startSiren();
-    else stopSiren();
+    if (sirenOn) startSiren("signal-loss");
+    else stopSiren("signal-loss");
   }, [sirenOn]);
-  useEffect(() => () => stopSiren(), []);
+  useEffect(() => () => stopSiren("signal-loss"), []);
+
+  const addLog = useCallback(
+    (e: Omit<LogEntry, "id">) => {
+      chain.current = chain.current
+        .then(async () => {
+          const pa = ctx.current.pairedAt;
+          if (!pa) return;
+          const d = await db;
+          await d.addLog(e);
+          setLog(await d.logSince(pa));
+        })
+        .catch((err) => console.warn("[alerts] log", err));
+    },
+    [db],
+  );
+
+  const focusNode = useCallback((nodeId: string) => {
+    router.navigate("/");
+    setFocus((f) => ({ nodeId, seq: (f?.seq ?? 0) + 1 }));
+  }, []);
 
   const dismiss = useCallback(() => {
     setDialogIds([]);
@@ -274,7 +312,7 @@ export function AlertsProvider({ children }: { children: ReactNode }) {
   const preview = useCallback(() => setPreviewing(true), []);
 
   const previewTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const previewMap = useCallback((stage: Exclude<Stage, "ok">) => {
+  const previewMap = useCallback((stage: FlagStage) => {
     const placed = nodesRef.current.filter((n) => n.lat !== undefined && n.lon !== undefined);
     const n = placed.find((x) => x.nodeId !== ctx.current.ownId) ?? placed[0];
     if (!n) return false;
@@ -351,8 +389,8 @@ export function AlertsProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo<AlertsValue>(
-    () => ({ enabled: isBase, log, watch, openAlerts, dialog, dismiss, reopenDialog, showOnMap, stopWatching, preview, previewMap, mapPreview, unread, markLogRead, focus }),
-    [isBase, log, watch, openAlerts, dialog, dismiss, reopenDialog, showOnMap, stopWatching, preview, previewMap, mapPreview, unread, markLogRead, focus],
+    () => ({ enabled: isBase, log, watch, openAlerts, dialog, dismiss, reopenDialog, showOnMap, stopWatching, preview, previewMap, mapPreview, unread, markLogRead, addLog, focusNode, focus }),
+    [isBase, log, watch, openAlerts, dialog, dismiss, reopenDialog, showOnMap, stopWatching, preview, previewMap, mapPreview, unread, markLogRead, addLog, focusNode, focus],
   );
   return <AlertsContext.Provider value={value}>{children}</AlertsContext.Provider>;
 }

@@ -100,6 +100,9 @@ export function rowsFromRadio(msg: Mesh.FromRadio, nowMs: number): CacheWrite {
           ? { node: heard }
           : { node: { nodeId: heard.nodeId, nodeNum: heard.nodeNum, batteryLevel: battery, lastHeardAt: receivedAt } };
       }
+      // The message itself is stored by the SOS code (5b-4); here only its sender is heard.
+      case Portnums.PortNum.TEXT_MESSAGE_APP:
+        return { node: heard };
       default:
         return {};
     }

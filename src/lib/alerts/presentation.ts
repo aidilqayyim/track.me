@@ -14,3 +14,9 @@ export function presentationFor(appState: string): Presentation {
   const onScreen = appState === "active";
   return { shouldShowBanner: !onScreen, shouldShowList: true, shouldPlaySound: !onScreen, shouldSetBadge: false };
 }
+
+/** When the app comes on screen with alert boxes open, their notifications are cleared. Clearing a
+ * notification stops its alarm sound, so the in-app siren doesn't play over it. */
+export function idsToClearOnShow(wasActive: boolean, isActive: boolean, boxIds: string[]): string[] {
+  return !wasActive && isActive ? [...boxIds] : [];
+}

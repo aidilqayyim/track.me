@@ -7,13 +7,14 @@ import { Text } from "@/components/ui/Text";
 import { colors } from "@/components/ui/theme";
 import { useAlerts } from "@/context/AlertsContext";
 import { useNodes } from "@/context/NodesContext";
+import { useSos } from "@/context/SosContext";
 import { silentMinutes } from "@/lib/alerts/watch";
 import { formatCoords } from "@/lib/mesh/nodes";
 
 const timeOf = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
 /** A white ring that keeps swelling out of the warning badge. */
-function Pulse() {
+export function Pulse() {
   const t = useRef(new Animated.Value(0)).current;
   useEffect(() => {
     const loop = Animated.loop(
@@ -43,7 +44,7 @@ function Pulse() {
   );
 }
 
-function Fact({ label, value }: { label: string; value: string }) {
+export function Fact({ label, value }: { label: string; value: string }) {
   return (
     <View className="flex-1 gap-0.5">
       <Text className="text-xs text-muted">{label}</Text>
@@ -55,7 +56,9 @@ function Fact({ label, value }: { label: string; value: string }) {
 export function AlertDialog() {
   const { enabled, dialog, watch, dismiss, showOnMap } = useAlerts();
   const { nodes, nowSec } = useNodes();
-  const visible = (enabled || dialog.some((a) => a.preview)) && dialog.length > 0;
+  const sos = useSos();
+  // An SOS box takes the screen first; this one shows once it closes.
+  const visible = (enabled || dialog.some((a) => a.preview)) && dialog.length > 0 && sos.dialog.length === 0;
   const now = nowSec * 1000;
 
   return (

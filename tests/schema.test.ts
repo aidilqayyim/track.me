@@ -4,7 +4,10 @@ import { DatabaseSync } from "node:sqlite";
 import {
   INSERT_ALERT,
   INSERT_LOG,
+  INSERT_MESSAGE,
   INSERT_POSITION,
+  PENDING_MESSAGES,
+  messageParams,
   MARK_ALERT_DONE,
   MIGRATIONS,
   PENDING_RESOLVES,
@@ -178,4 +181,31 @@ test("the Log lists entries since a time, newest first", () => {
   const rows = db.prepare(SELECT_LOG_SINCE).all("2026-12-17T08:00:00.000Z") as Record<string, unknown>[];
   assert.deepEqual(rows.map((r) => r.kind), ["heard", "raised"]);
   assert.deepEqual(Object.keys(rows[0]).sort(), ["at", "id", "kind", "minutes", "nodeId", "threshold"]);
+});
+
+const MSG = {
+  packet_id: 4242,
+  sender_node_id: "!a35af074",
+  to_node_id: null,
+  channel_index: 0,
+  message_type: "sos" as const,
+  text: "[SOS] Hiker A (!a35af074) needs help. Position unknown",
+  status: "sent" as const,
+  sent_at: T1,
+  received_at: null,
+};
+
+test("a message heard twice is stored once, pending upload", () => {
+  const db = fresh();
+  assert.equal(Number(db.prepare(INSERT_MESSAGE).run(...messageParams(MSG)).changes), 1);
+  assert.equal(Number(db.prepare(INSERT_MESSAGE).run(...messageParams(MSG)).changes), 0);
+  const rows = db.prepare(PENDING_MESSAGES).all(10) as Record<string, unknown>[];
+  assert.equal(rows.length, 1);
+  assert.deepEqual({ ...rows[0] }, { ...MSG });
+});
+
+test("the same packet ID from another sender is a different message", () => {
+  const db = fresh();
+  db.prepare(INSERT_MESSAGE).run(...messageParams(MSG));
+  assert.equal(Number(db.prepare(INSERT_MESSAGE).run(...messageParams({ ...MSG, sender_node_id: "!f66fa0ac" })).changes), 1);
 });

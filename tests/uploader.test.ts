@@ -7,6 +7,8 @@ import {
   type AlertRow,
   type LocalNode,
   type LocalPosition,
+  type MessageRow,
+  type MessageUpload,
   type PositionUpload,
   type Remote,
   type RemoteResult,
@@ -127,6 +129,46 @@ class FakeStore implements SyncStore {
     x.resolve_sync = "parked";
     x.error = error;
   }
+
+  msgs = new MessageStore();
+  async pendingMessages(limit: number) {
+    return this.msgs.messages
+      .filter((m) => m.sync === "pending")
+      .slice(0, limit)
+      .map(({ sync, error, ...m }) => m);
+  }
+  async markMessagesDone(rows: MessageRow[]) {
+    for (const r of rows) {
+      const m = this.msgs.messages.find((x) => x.sender_node_id === r.sender_node_id && x.packet_id === r.packet_id)!;
+      m.sync = "done";
+    }
+  }
+  async parkMessage(r: MessageRow, error: string) {
+    const m = this.msgs.messages.find((x) => x.sender_node_id === r.sender_node_id && x.packet_id === r.packet_id)!;
+    m.sync = "parked";
+    m.error = error;
+  }
+}
+
+class MessageStore {
+  messages: (MessageRow & { sync: string; error?: string })[] = [];
+  addMessage(packetId: number, sender = "!0000000a") {
+    this.messages.push({
+      packet_id: packetId,
+      sender_node_id: sender,
+      to_node_id: null,
+      channel_index: 0,
+      message_type: "sos",
+      text: "[SOS] A (!0000000a) needs help. Position unknown",
+      status: null,
+      sent_at: "2026-11-25T00:00:00.000Z",
+      received_at: "2026-11-25T00:00:01.000Z",
+      sync: "pending",
+    });
+  }
+  message(packetId: number) {
+    return this.messages.find((m) => m.packet_id === packetId)!;
+  }
 }
 
 class FakeRemote implements Remote {
@@ -161,6 +203,13 @@ class FakeRemote implements Remote {
   async resolveAlert(a: AlertRow) {
     this.calls.push(`resolve ${a.node_id} ${a.resolved_at}`);
     return this.resolveResult(a);
+  }
+  messageBatches: MessageUpload[][] = [];
+  messageResult: (rows: MessageUpload[], call: number) => RemoteResult = () => OK;
+  async insertMessages(rows: MessageUpload[]) {
+    this.calls.push(`messages ${rows.length}`);
+    this.messageBatches.push(rows);
+    return this.messageResult(rows, this.messageBatches.length);
   }
 }
 
@@ -373,4 +422,54 @@ test("a temporary error on a resolve update stops the run and keeps it pending",
   const r = await runUpload(store, remote, OWN);
   assert.equal(r.ok, false);
   assert.equal(store.alert("!0000000a").resolve_sync, "pending");
+});
+
+test("messages upload after positions and before alerts, with uploaded_by and no id", async () => {
+  const store = new FakeStore();
+  store.addNode(OWN);
+  store.addPositions(1);
+  store.msgs.addMessage(7);
+  store.msgs.addMessage(8, "!0000000b");
+  store.addAlert("!0000000a", RAISED);
+  const remote = new FakeRemote();
+  assert.deepEqual(await runUpload(store, remote, OWN), { ok: true, uploaded: 4, parked: 0 });
+  assert.deepEqual(remote.calls, [`node ${OWN}`, "positions 1", "messages 2", "alerts 1"]);
+  for (const row of remote.messageBatches[0]) {
+    assert.deepEqual(Object.keys(row), [
+      "packet_id",
+      "sender_node_id",
+      "to_node_id",
+      "channel_index",
+      "message_type",
+      "text",
+      "status",
+      "sent_at",
+      "received_at",
+      "uploaded_by",
+    ]);
+    assert.equal(row.uploaded_by, OWN);
+  }
+  assert.equal(store.msgs.message(7).sync, "done");
+});
+
+test("message 23503 upserts the sender and uploader, then retries once", async () => {
+  const store = new FakeStore();
+  store.addNode(OWN, 1, false);
+  store.addNode("!0000000a", 1, false);
+  store.msgs.addMessage(7);
+  const remote = new FakeRemote();
+  remote.messageResult = (_rows, call) => (call === 1 ? err("23503") : OK);
+  assert.deepEqual(await runUpload(store, remote, OWN), { ok: true, uploaded: 1, parked: 0 });
+  assert.deepEqual(remote.calls, ["messages 1", "node !0000000a", `node ${OWN}`, "messages 1"]);
+});
+
+test("a rejected message is parked; the rest of a failed batch still uploads", async () => {
+  const store = new FakeStore();
+  store.msgs.addMessage(7);
+  store.msgs.addMessage(8);
+  const remote = new FakeRemote();
+  remote.messageResult = (rows) => (rows.some((r) => r.packet_id === 7) ? err("23514", 400) : OK);
+  assert.deepEqual(await runUpload(store, remote, OWN), { ok: true, uploaded: 1, parked: 1 });
+  assert.equal(store.msgs.message(7).sync, "parked");
+  assert.equal(store.msgs.message(8).sync, "done");
 });

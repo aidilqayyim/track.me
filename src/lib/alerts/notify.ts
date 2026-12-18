@@ -40,40 +40,51 @@ export function setupAlertNotifications() {
   channelReady = Promise.all([category, channel]);
 }
 
-const idFor = (nodeId: string) => `signal-loss-${nodeId}`;
+/** Signal-loss (5b-2) or SOS (5b-4). Both ring through the same alarm channel. */
+export type AlertKind = "signal-loss" | "sos";
 
-export async function showSignalLoss(nodeId: string, title: string, body: string) {
+const idFor = (kind: AlertKind, nodeId: string) => `${kind}-${nodeId}`;
+
+async function show(kind: AlertKind, nodeId: string, title: string, body: string) {
   if (Platform.OS !== "android") return;
   await channelReady;
   await Notifications.scheduleNotificationAsync({
-    identifier: idFor(nodeId),
+    identifier: idFor(kind, nodeId),
     content: {
       title,
       body,
       sound: SOUND,
       priority: Notifications.AndroidNotificationPriority.MAX,
-      data: { nodeId },
+      data: { nodeId, kind },
       categoryIdentifier: CATEGORY,
     },
     trigger: { channelId: CHANNEL },
   }).catch((e) => console.warn("[alerts] notify", e));
 }
 
-export async function clearSignalLoss(nodeId: string) {
+async function clear(kind: AlertKind, nodeId: string) {
   if (Platform.OS !== "android") return;
-  await Notifications.dismissNotificationAsync(idFor(nodeId)).catch(() => {});
+  await Notifications.dismissNotificationAsync(idFor(kind, nodeId)).catch(() => {});
 }
 
-/** Calls back with the node ID when Dismiss is tapped on a signal-loss notification. Android
+export const showSignalLoss = (nodeId: string, title: string, body: string) => show("signal-loss", nodeId, title, body);
+export const clearSignalLoss = (nodeId: string) => clear("signal-loss", nodeId);
+export const showSos = (nodeId: string, title: string, body: string) => show("sos", nodeId, title, body);
+export const clearSos = (nodeId: string) => clear("sos", nodeId);
+
+/** Calls back with the node ID when Dismiss is tapped on one kind of notification. Android
  * leaves the notification up after an action, so this also clears it. */
-export function onSignalLossDismissed(cb: (nodeId: string) => void): () => void {
+function onDismissed(kind: AlertKind, cb: (nodeId: string) => void): () => void {
   if (Platform.OS !== "android") return () => {};
   const sub = Notifications.addNotificationResponseReceivedListener((r) => {
     if (r.actionIdentifier !== DISMISS) return;
-    const nodeId = r.notification.request.content.data?.nodeId;
-    if (typeof nodeId !== "string") return;
-    void clearSignalLoss(nodeId);
-    cb(nodeId);
+    const data = r.notification.request.content.data;
+    if ((data?.kind ?? "signal-loss") !== kind || typeof data?.nodeId !== "string") return;
+    void clear(kind, data.nodeId);
+    cb(data.nodeId);
   });
   return () => sub.remove();
 }
+
+export const onSignalLossDismissed = (cb: (nodeId: string) => void) => onDismissed("signal-loss", cb);
+export const onSosDismissed = (cb: (nodeId: string) => void) => onDismissed("sos", cb);
