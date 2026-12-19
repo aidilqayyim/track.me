@@ -17,6 +17,7 @@ import { encodeAdminToSelf } from "@/lib/mesh/codec";
 import { applyFromRadio, type DeviceInfo } from "@/lib/mesh/deviceInfo";
 import { MeshtasticLink } from "@/lib/mesh/link";
 import { requestBlePermissions } from "@/lib/permissions";
+import { MAX_THRESHOLD, MIN_THRESHOLD, withThreshold } from "@/lib/signalLossSetting";
 import {
   clearPairing,
   loadPairing,
@@ -34,6 +35,8 @@ type DeviceContextValue = {
   pairing: SavedPairing | null;
   connect(deviceId: string): Promise<void>;
   savePairingSettings(role: Role, thresholdMinutes: number): Promise<void>;
+  /** Base: changes the signal-loss alert time (Settings). Keeps the pairing time, so the trip goes on. */
+  setThresholdMinutes(minutes: number): Promise<void>;
   forget(): Promise<void>;
   writeChannel(channel0: Channel.ChannelSettings, lora: Config.Config_LoRaConfig): Promise<void>;
   /** Sends a ready-made ToRadio message to the mesh. Throws when the device isn't ready. */
@@ -196,8 +199,8 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
     const nodeId = infoRef.current.nodeId;
     const deviceId = deviceIdRef.current;
     if (!linkRef.current || !nodeId || !deviceId) throw new Error("Connect to your device first");
-    if (!Number.isInteger(thresholdMinutes) || thresholdMinutes < 1 || thresholdMinutes > 120) {
-      throw new Error("Threshold must be a whole number from 1 to 120 minutes");
+    if (!Number.isInteger(thresholdMinutes) || thresholdMinutes < MIN_THRESHOLD || thresholdMinutes > MAX_THRESHOLD) {
+      throw new Error(`Threshold must be a whole number from ${MIN_THRESHOLD} to ${MAX_THRESHOLD} minutes`);
     }
     const next: SavedPairing = {
       deviceId,
@@ -206,6 +209,18 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
       thresholdMinutes,
       pairedAt: new Date().toISOString(),
     };
+    await savePairing(next);
+    pairingRef.current = next;
+    setPairing(next);
+  }, []);
+
+  const setThresholdMinutes = useCallback(async (minutes: number) => {
+    const current = pairingRef.current;
+    if (!current) throw new Error("Pair a device first");
+    if (!Number.isInteger(minutes) || minutes < MIN_THRESHOLD || minutes > MAX_THRESHOLD) {
+      throw new Error(`Enter a whole number from ${MIN_THRESHOLD} to ${MAX_THRESHOLD} minutes`);
+    }
+    const next = withThreshold(current, minutes);
     await savePairing(next);
     pairingRef.current = next;
     setPairing(next);
@@ -272,8 +287,8 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo(
-    () => ({ status, error, info, pairing, connect, savePairingSettings, forget, writeChannel, sendToMesh, subscribe }),
-    [status, error, info, pairing, connect, savePairingSettings, forget, writeChannel, sendToMesh, subscribe],
+    () => ({ status, error, info, pairing, connect, savePairingSettings, setThresholdMinutes, forget, writeChannel, sendToMesh, subscribe }),
+    [status, error, info, pairing, connect, savePairingSettings, setThresholdMinutes, forget, writeChannel, sendToMesh, subscribe],
   );
   return <DeviceContext.Provider value={value}>{children}</DeviceContext.Provider>;
 }

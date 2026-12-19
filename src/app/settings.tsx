@@ -1,11 +1,14 @@
+import { useEffect, useState } from "react";
 import { Alert, Linking, Platform, View } from "react-native";
 import { Button } from "@/components/ui/Button";
 import { Card, Hint, Row, Screen } from "@/components/ui/layout";
-import { Text } from "@/components/ui/Text";
+import { Text, TextInput } from "@/components/ui/Text";
 import { useAlerts } from "@/context/AlertsContext";
+import { useDevice } from "@/context/DeviceContext";
 import { useOkCheck } from "@/context/OkCheckContext";
 import { useSos } from "@/context/SosContext";
 import { useSync } from "@/context/SyncContext";
+import { MAX_THRESHOLD, MIN_THRESHOLD, parseThreshold } from "@/lib/signalLossSetting";
 import { MAX_CHECK_MIN, MIN_CHECK_MIN } from "@/lib/sos/stillness";
 
 const timeOf = (iso: string) =>
@@ -51,6 +54,61 @@ function BackgroundCard() {
         background activity" or "Unrestricted" in the app's settings.
       </Hint>
       <Button label="Open app settings" tone="plain" onPress={() => void Linking.openSettings()} />
+    </Card>
+  );
+}
+
+/** Base only: how long a hiker can send no position before the "Signal lost" alarm. Moved here
+ * from the Connect tab (2026-12-18); changing it keeps the trip. */
+function SignalLossCard() {
+  const { pairing, setThresholdMinutes } = useDevice();
+  const saved = pairing?.thresholdMinutes;
+  const [text, setText] = useState(saved !== undefined ? String(saved) : "");
+  const [note, setNote] = useState<string | null>(null);
+  useEffect(() => {
+    if (saved !== undefined) setText(String(saved));
+  }, [saved]);
+  if (pairing?.role !== "base") return null;
+
+  const minutes = parseThreshold(text);
+  const changed = minutes !== null && minutes !== saved;
+  const save = async () => {
+    if (minutes === null) return;
+    try {
+      await setThresholdMinutes(minutes);
+      setNote(`Saved: ${minutes} min`);
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  return (
+    <Card title="Signal-loss alert">
+      <Text className="text-sm text-ink">
+        When a hiker sends no position for this long, the base sounds the siren and shows "Signal lost".
+      </Text>
+      <View className="flex-row items-center gap-3">
+        <TextInput
+          value={text}
+          onChangeText={(t) => {
+            setText(t);
+            setNote(null);
+          }}
+          keyboardType="number-pad"
+          maxLength={3}
+          accessibilityLabel="Signal-loss alert minutes"
+          className="w-20 rounded-2xl border border-line bg-card-alt px-3 py-2 text-center text-ink"
+        />
+        <Text className="flex-1 text-ink">minutes</Text>
+        <Button label="Save" tone="primary" disabled={!changed} onPress={() => void save()} />
+      </View>
+      {minutes === null && text.trim() !== "" ? (
+        <Hint>
+          Enter a whole number from {MIN_THRESHOLD} to {MAX_THRESHOLD}.
+        </Hint>
+      ) : null}
+      {note ? <Hint>{note}</Hint> : null}
+      <Hint>Positions come every 60 s, so 10 minutes is about 10 missed positions. Changing it doesn't reset the Log.</Hint>
     </Card>
   );
 }
@@ -127,6 +185,7 @@ export default function SettingsScreen() {
   return (
     <Screen title="Settings">
       <SyncCard />
+      <SignalLossCard />
       <OkCheckCard />
       <BackgroundCard />
       <PreviewCard />

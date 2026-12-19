@@ -1,13 +1,12 @@
 import { getRandomBytes } from "expo-crypto";
 import { useEffect, useRef, useState } from "react";
-import { View } from "react-native";
 import { ChannelQr } from "@/components/ChannelQr";
 import { OfflineMapSection } from "@/components/OfflineMapSection";
 import { QrScanner } from "@/components/QrScanner";
 import { Button, Segmented } from "@/components/ui/Button";
 import { PressableScale } from "@/components/ui/PressableScale";
 import { Card, Hint, Notice, Row, Screen } from "@/components/ui/layout";
-import { Text, TextInput } from "@/components/ui/Text";
+import { Text } from "@/components/ui/Text";
 import { BLE_PERMISSION_TEXT, useDevice } from "@/context/DeviceContext";
 import {
   buildChannelUrl,
@@ -19,10 +18,10 @@ import { formatBattery } from "@/lib/mesh/deviceInfo";
 import { bluetoothIsOn, scanForMeshtastic, type FoundDevice } from "@/lib/mesh/link";
 import type { Role } from "@/lib/pairingStore";
 import { requestBlePermissions } from "@/lib/permissions";
+import { DEFAULT_THRESHOLD } from "@/lib/signalLossSetting";
 
 const SCAN_MS = 15000;
 const BLUETOOTH_OFF_TEXT = "Bluetooth is off. Turn it on to scan for devices.";
-const DEFAULT_THRESHOLD = 10;
 
 export default function PairingScreen() {
   const { status, info, pairing, connect, savePairingSettings, forget, writeChannel } = useDevice();
@@ -34,16 +33,12 @@ export default function PairingScreen() {
   const stopScan = useRef<(() => void) | null>(null);
 
   const [role, setRole] = useState<Role>(pairing?.role ?? "hiker");
-  const [threshold, setThreshold] = useState(String(pairing?.thresholdMinutes ?? DEFAULT_THRESHOLD));
   const [scannerOpen, setScannerOpen] = useState(false);
   const [channelMsg, setChannelMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    if (pairing) {
-      setRole(pairing.role);
-      setThreshold(String(pairing.thresholdMinutes));
-    }
+    if (pairing) setRole(pairing.role);
   }, [pairing]);
 
   useEffect(() => () => stopScan.current?.(), []);
@@ -89,7 +84,8 @@ export default function PairingScreen() {
 
   const onSave = () =>
     run(async () => {
-      const minutes = role === "base" ? Number(threshold) : (pairing?.thresholdMinutes ?? DEFAULT_THRESHOLD);
+      // The signal-loss alert time is set in Settings (base); saving here keeps it.
+      const minutes = pairing?.thresholdMinutes ?? DEFAULT_THRESHOLD;
       await savePairingSettings(role, minutes);
       setNotice("Pairing saved");
     });
@@ -168,18 +164,6 @@ export default function PairingScreen() {
           value={role}
           onChange={setRole}
         />
-        {role === "base" && (
-          <View className="flex-row items-center justify-between gap-3">
-            <Text className="shrink text-ink">Signal-loss alert (minutes)</Text>
-            <TextInput
-              value={threshold}
-              onChangeText={setThreshold}
-              keyboardType="number-pad"
-              maxLength={3}
-              className="w-20 rounded-2xl border border-line bg-card-alt px-3 py-2 text-center text-ink"
-            />
-          </View>
-        )}
       </Card>
 
       <Card title="Channel">
