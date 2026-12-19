@@ -1,7 +1,7 @@
 // Node table: every node our Heltec knows or hears, folded from FromRadio messages.
 // Imports npm packages only, so Node's test runner can load it.
 import { fromBinary } from "@bufbuild/protobuf";
-import { Mesh, Portnums, Telemetry } from "@meshtastic/protobufs";
+import { Config, Mesh, Portnums, Telemetry } from "@meshtastic/protobufs";
 
 export type MeshNode = {
   nodeNum: number;
@@ -14,6 +14,8 @@ export type MeshNode = {
   lastHeard?: number;
   batteryLevel?: number;
   hopsAway?: number;
+  /** Meshtastic device role (`Config.Config_DeviceConfig_Role`), from the node's user info. */
+  deviceRole?: number;
 };
 
 export type NodeTable = Record<number, MeshNode>;
@@ -35,7 +37,7 @@ function positionPatch(p: Mesh.Position | undefined): Partial<MeshNode> {
 }
 
 function userPatch(u: Mesh.User | undefined): Partial<MeshNode> {
-  return u ? { longName: u.longName, shortName: u.shortName } : {};
+  return u ? { longName: u.longName, shortName: u.shortName, deviceRole: u.role } : {};
 }
 
 /** The connected device's own node number, from the myInfo message it sends first on connect. */
@@ -110,8 +112,29 @@ export function formatAgo(lastHeard: number | undefined, nowSec: number): string
   return `${Math.floor(s / 3600)} h ago`;
 }
 
+const RELAY_ROLES: number[] = [
+  Config.Config_DeviceConfig_Role.ROUTER,
+  Config.Config_DeviceConfig_Role.ROUTER_LATE,
+  Config.Config_DeviceConfig_Role.REPEATER,
+];
+
+/** A device set up as a router or repeater: the relay station, with no app on it. */
+export function isRelay(n: MeshNode): boolean {
+  return n.deviceRole !== undefined && RELAY_ROLES.includes(n.deviceRole);
+}
+
+/** Devices in the "Everyone" chat: this phone's own device plus every other device heard since
+ * pairing, leaving out relays (no app) and deleted nodes. */
+export function chatMemberCount(nodes: MeshNode[], myNodeNum: number | undefined, sinceSec: number): number {
+  const others = nodes.filter(
+    (n) =>
+      n.nodeNum !== myNodeNum && !n.nodeId.startsWith("deleted_") && !isRelay(n) && (n.lastHeard ?? 0) >= sinceSec,
+  );
+  return others.length + 1;
+}
+
 /** "3:47 pm" in the phone's local time. */
-function formatClock(epochSec: number): string {
+export function formatClock(epochSec: number): string {
   const d = new Date(epochSec * 1000);
   const h = d.getHours();
   return `${h % 12 || 12}:${String(d.getMinutes()).padStart(2, "0")} ${h < 12 ? "am" : "pm"}`;

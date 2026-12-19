@@ -4,7 +4,20 @@
 import { openDatabaseAsync, type SQLiteDatabase } from "expo-sqlite";
 import type { LogEntry } from "@/lib/alerts/logText";
 import type { CacheWrite, NodePatch } from "@/lib/sync/rows";
+import type { Status } from "@/lib/chat/rules";
 import {
+  CHAT_ROWS_SINCE,
+  GET_OWN_MESSAGE,
+  HIDE_MESSAGE,
+  OWN_WAITING,
+  SET_ACK_STATUS,
+  INSERT_OWN_MESSAGE,
+  MARK_HANDED,
+  MARK_MESSAGE_DONE,
+  MARK_STATUS_DONE,
+  PENDING_STATUS_UPDATES,
+  REQUEUE_UNSENT,
+  SET_OWN_STATUS,
   INSERT_ALERT,
   INSERT_LOG,
   INSERT_MESSAGE,
@@ -24,6 +37,9 @@ import {
 import { createSerial } from "@/lib/sync/serial";
 import type { AlertRow, LocalNode, LocalPosition, MessageRow, SyncStore } from "@/lib/sync/uploader";
 
+/** A message as the chat reads it: the row plus whether it ever left the phone. */
+export type LocalMessage = MessageRow & { ever_sent: number };
+
 export type SyncCounts = { pending: number; done: number; parked: number };
 
 export interface SyncDb extends SyncStore {
@@ -40,6 +56,23 @@ export interface SyncDb extends SyncStore {
   addLog(e: Omit<LogEntry, "id">): Promise<void>;
   /** Newest first. */
   logSince(iso: string): Promise<LogEntry[]>;
+  /** Phase 6: every visible message since a time (chat and SOS), oldest first. */
+  chatRowsSince(iso: string): Promise<LocalMessage[]>;
+  /** Stored on the phone only, until markHanded. */
+  addOwnMessage(m: MessageRow): Promise<void>;
+  /** The Heltec took it: sent, and queued for upload. */
+  markHanded(sender: string, packetId: number): Promise<void>;
+  /** Never changes a delivered message. */
+  setOwnStatus(sender: string, packetId: number, status: Status): Promise<void>;
+  /** A routing reply from the Heltec: sets the status and marks the message as sent out. */
+  setAckStatus(sender: string, packetId: number, status: Status): Promise<void>;
+  /** This phone's chat messages still waiting for the Heltec, oldest first. */
+  ownWaiting(ownId: string, since: string): Promise<LocalMessage[]>;
+  getOwnMessage(sender: string, packetId: number): Promise<LocalMessage | null>;
+  /** Back to waiting, only if it never left the phone. */
+  requeueUnsent(sender: string, packetId: number, sentAt: string): Promise<void>;
+  /** "Delete from this phone": hidden, still uploaded. */
+  hideMessage(sender: string, packetId: number): Promise<void>;
   getState(key: string): Promise<string | null>;
   setState(key: string, value: string): Promise<void>;
 }
@@ -217,13 +250,56 @@ export async function openSyncDb(): Promise<SyncDb> {
 
     async markMessagesDone(rows) {
       await write(async () => {
-        for (const m of rows) {
-          await db.runAsync("UPDATE messages SET sync = 'done' WHERE sender_node_id = ? AND packet_id = ?", [
-            m.sender_node_id,
-            m.packet_id,
-          ]);
-        }
+        for (const m of rows) await db.runAsync(MARK_MESSAGE_DONE, [m.status, m.sender_node_id, m.packet_id]);
       });
+    },
+
+    async pendingStatusUpdates() {
+      return db.getAllAsync<MessageRow>(PENDING_STATUS_UPDATES);
+    },
+
+    async markStatusDone(m) {
+      await write(() => db.runAsync(MARK_STATUS_DONE, [m.status, m.sender_node_id, m.packet_id]));
+    },
+
+    async parkStatus(m, error) {
+      await write(() =>
+        db.runAsync("UPDATE messages SET status_sync = 'parked', error = ? WHERE sender_node_id = ? AND packet_id = ?", [
+          error,
+          m.sender_node_id,
+          m.packet_id,
+        ]),
+      );
+    },
+
+    chatRowsSince: (iso) => db.getAllAsync<LocalMessage>(CHAT_ROWS_SINCE, [iso]),
+
+    async addOwnMessage(m) {
+      await write(() => db.runAsync(INSERT_OWN_MESSAGE, messageParams(m)));
+    },
+
+    async markHanded(sender, packetId) {
+      await write(() => db.runAsync(MARK_HANDED, [sender, packetId]));
+    },
+
+    async setOwnStatus(sender, packetId, status) {
+      await write(() => db.runAsync(SET_OWN_STATUS, [status, sender, packetId]));
+    },
+
+    async setAckStatus(sender, packetId, status) {
+      await write(() => db.runAsync(SET_ACK_STATUS, [status, sender, packetId]));
+    },
+
+    ownWaiting: (ownId, since) => db.getAllAsync<LocalMessage>(OWN_WAITING, [ownId, since]),
+
+    getOwnMessage: (sender, packetId) => db.getFirstAsync<LocalMessage>(GET_OWN_MESSAGE, [sender, packetId]),
+
+    async requeueUnsent(sender, packetId, sentAt) {
+      await write(() => db.runAsync(REQUEUE_UNSENT, [sentAt, sender, packetId]));
+    },
+
+    async hideMessage(sender, packetId) {
+      await write(() => db.runAsync(HIDE_MESSAGE, [sender, packetId]));
     },
 
     async parkMessage(m, error) {

@@ -4,8 +4,20 @@ import { DatabaseSync } from "node:sqlite";
 import {
   INSERT_ALERT,
   INSERT_LOG,
+  CHAT_ROWS_SINCE,
+  GET_OWN_MESSAGE,
+  HIDE_MESSAGE,
   INSERT_MESSAGE,
+  INSERT_OWN_MESSAGE,
   INSERT_POSITION,
+  MARK_HANDED,
+  MARK_MESSAGE_DONE,
+  MARK_STATUS_DONE,
+  OWN_WAITING,
+  PENDING_STATUS_UPDATES,
+  REQUEUE_UNSENT,
+  SET_ACK_STATUS,
+  SET_OWN_STATUS,
   PENDING_MESSAGES,
   messageParams,
   MARK_ALERT_DONE,
@@ -208,4 +220,198 @@ test("the same packet ID from another sender is a different message", () => {
   const db = fresh();
   db.prepare(INSERT_MESSAGE).run(...messageParams(MSG));
   assert.equal(Number(db.prepare(INSERT_MESSAGE).run(...messageParams({ ...MSG, sender_node_id: "!f66fa0ac" })).changes), 1);
+});
+
+// Phase 6: chat rows on the phone.
+const OWN_ID = "!00000001";
+const CHAT = {
+  packet_id: 777,
+  sender_node_id: OWN_ID,
+  to_node_id: "!0000000b",
+  channel_index: null,
+  message_type: "chat" as const,
+  text: "On my way",
+  status: "pending" as const,
+  sent_at: T1,
+  received_at: null,
+};
+const key = [OWN_ID, 777] as const;
+const pendingUploads = (db: DatabaseSync) => db.prepare(PENDING_MESSAGES).all(10) as Record<string, unknown>[];
+const statusUpdates = (db: DatabaseSync) => db.prepare(PENDING_STATUS_UPDATES).all() as Record<string, unknown>[];
+const chatRow = (db: DatabaseSync) =>
+  db.prepare("SELECT * FROM messages WHERE sender_node_id = ? AND packet_id = ?").get(...key) as Record<string, unknown>;
+
+test("an own message stays local until the Heltec takes it", () => {
+  const db = fresh();
+  db.prepare(INSERT_OWN_MESSAGE).run(...messageParams(CHAT));
+  assert.equal(pendingUploads(db).length, 0);
+  db.prepare(MARK_HANDED).run(...key);
+  const rows = pendingUploads(db);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].status, "sent");
+  assert.equal(chatRow(db).ever_sent, 1);
+});
+
+test("setOwnStatus after upload leaves a status update pending", () => {
+  const db = fresh();
+  db.prepare(INSERT_OWN_MESSAGE).run(...messageParams(CHAT));
+  db.prepare(MARK_HANDED).run(...key);
+  db.prepare(MARK_MESSAGE_DONE).run("sent", ...key);
+  db.prepare(MARK_STATUS_DONE).run("sent", ...key);
+  assert.equal(statusUpdates(db).length, 0);
+  db.prepare(SET_OWN_STATUS).run("delivered", ...key);
+  const rows = statusUpdates(db);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].status, "delivered");
+});
+
+test("an own message always sends its status as a separate update after insert", () => {
+  // Another phone may have uploaded its copy (status null) first; the ignored insert then
+  // never set ours (DATABASE_SQL.md section 7).
+  const db = fresh();
+  db.prepare(INSERT_OWN_MESSAGE).run(...messageParams(CHAT));
+  db.prepare(MARK_HANDED).run(...key);
+  db.prepare(SET_OWN_STATUS).run("delivered", ...key);
+  db.prepare(MARK_MESSAGE_DONE).run("delivered", ...key);
+  assert.equal(statusUpdates(db).length, 1);
+});
+
+test("a received message (status null) needs no status update", () => {
+  const db = fresh();
+  db.prepare(INSERT_MESSAGE).run(...messageParams({ ...CHAT, sender_node_id: "!0000000b", to_node_id: OWN_ID, status: null }));
+  db.prepare(MARK_MESSAGE_DONE).run(null, "!0000000b", 777);
+  assert.equal(statusUpdates(db).length, 0);
+});
+
+test("a delivered ack before markHanded still uploads the message", () => {
+  const db = fresh();
+  db.prepare(INSERT_OWN_MESSAGE).run(...messageParams(CHAT));
+  db.prepare(SET_ACK_STATUS).run("delivered", ...key);
+  db.prepare(MARK_HANDED).run(...key);
+  const r = chatRow(db);
+  assert.equal(r.status, "delivered");
+  assert.equal(r.ever_sent, 1);
+  assert.equal(pendingUploads(db).length, 1);
+});
+
+test("a quick failure before markHanded stays failed and can be resent as new", () => {
+  const db = fresh();
+  db.prepare(INSERT_OWN_MESSAGE).run(...messageParams(CHAT));
+  db.prepare(SET_ACK_STATUS).run("failed", ...key);
+  db.prepare(MARK_HANDED).run(...key);
+  const r = chatRow(db);
+  assert.equal(r.status, "failed");
+  assert.equal(r.ever_sent, 1);
+});
+
+test("CHAT_ROWS_SINCE keeps the newest 2000 rows, oldest first", () => {
+  const db = fresh();
+  const add = db.prepare(INSERT_MESSAGE);
+  for (let i = 0; i < 2005; i++) {
+    add.run(...messageParams({ ...MSG, packet_id: i + 1, sent_at: new Date(Date.parse(T1) + i * 1000).toISOString() }));
+  }
+  const rows = db.prepare(CHAT_ROWS_SINCE).all(T1) as Record<string, unknown>[];
+  assert.equal(rows.length, 2000);
+  assert.equal(rows[0].packet_id, 6);
+  assert.equal(rows[1999].packet_id, 2005);
+});
+
+test("OWN_WAITING lists this phone's waiting chat messages, oldest first, with no limit", () => {
+  const db = fresh();
+  db.prepare(INSERT_OWN_MESSAGE).run(...messageParams({ ...CHAT, packet_id: 2, sent_at: T2 }));
+  db.prepare(INSERT_OWN_MESSAGE).run(...messageParams({ ...CHAT, packet_id: 1, sent_at: T1 }));
+  db.prepare(INSERT_OWN_MESSAGE).run(...messageParams({ ...CHAT, packet_id: 3 }));
+  db.prepare(MARK_HANDED).run(OWN_ID, 3);
+  db.prepare(INSERT_MESSAGE).run(...messageParams({ ...CHAT, packet_id: 4, sender_node_id: "!0000000b", status: "pending" }));
+  const rows = db.prepare(OWN_WAITING).all(OWN_ID, T1) as Record<string, unknown>[];
+  assert.deepEqual(rows.map((r) => r.packet_id), [1, 2]);
+});
+
+test("GET_OWN_MESSAGE finds one own row by packet ID", () => {
+  const db = fresh();
+  db.prepare(INSERT_OWN_MESSAGE).run(...messageParams(CHAT));
+  const r = db.prepare(GET_OWN_MESSAGE).get(...key) as Record<string, unknown>;
+  assert.equal(r.to_node_id, "!0000000b");
+  assert.equal(r.status, "pending");
+  assert.equal(db.prepare(GET_OWN_MESSAGE).get(OWN_ID, 999), undefined);
+});
+
+test("markMessagesDone with a stale status leaves a status update pending", () => {
+  const db = fresh();
+  db.prepare(INSERT_OWN_MESSAGE).run(...messageParams(CHAT));
+  db.prepare(MARK_HANDED).run(...key);
+  db.prepare(SET_OWN_STATUS).run("delivered", ...key); // while the upload carrying "sent" was in flight
+  db.prepare(MARK_MESSAGE_DONE).run("sent", ...key);
+  assert.equal(statusUpdates(db).length, 1);
+});
+
+test("a status update that went out is done; a newer status keeps it pending", () => {
+  const db = fresh();
+  db.prepare(INSERT_OWN_MESSAGE).run(...messageParams(CHAT));
+  db.prepare(MARK_HANDED).run(...key);
+  db.prepare(MARK_MESSAGE_DONE).run("sent", ...key);
+  db.prepare(SET_OWN_STATUS).run("failed", ...key);
+  db.prepare(MARK_STATUS_DONE).run("sent", ...key);
+  assert.equal(statusUpdates(db).length, 1);
+  db.prepare(MARK_STATUS_DONE).run("failed", ...key);
+  assert.equal(statusUpdates(db).length, 0);
+});
+
+test("setOwnStatus never downgrades delivered", () => {
+  const db = fresh();
+  db.prepare(INSERT_OWN_MESSAGE).run(...messageParams(CHAT));
+  db.prepare(MARK_HANDED).run(...key);
+  db.prepare(SET_OWN_STATUS).run("delivered", ...key);
+  db.prepare(SET_OWN_STATUS).run("failed", ...key);
+  assert.equal(chatRow(db).status, "delivered");
+});
+
+test("requeueUnsent only touches messages that never left the phone", () => {
+  const db = fresh();
+  db.prepare(INSERT_OWN_MESSAGE).run(...messageParams(CHAT));
+  db.prepare(SET_OWN_STATUS).run("failed", ...key);
+  db.prepare(REQUEUE_UNSENT).run(T2, ...key);
+  assert.equal(chatRow(db).status, "pending");
+  assert.equal(chatRow(db).sent_at, T2);
+
+  db.prepare(INSERT_OWN_MESSAGE).run(...messageParams({ ...CHAT, packet_id: 778 }));
+  db.prepare(MARK_HANDED).run(OWN_ID, 778);
+  db.prepare(SET_OWN_STATUS).run("failed", OWN_ID, 778);
+  db.prepare(REQUEUE_UNSENT).run(T2, OWN_ID, 778);
+  const r = db.prepare("SELECT status, sent_at FROM messages WHERE packet_id = 778").get() as Record<string, unknown>;
+  assert.equal(r.status, "failed");
+  assert.equal(r.sent_at, T1);
+});
+
+test("hidden rows drop out of CHAT_ROWS_SINCE but still upload", () => {
+  const db = fresh();
+  db.prepare(INSERT_OWN_MESSAGE).run(...messageParams(CHAT));
+  db.prepare(MARK_HANDED).run(...key);
+  db.prepare(INSERT_MESSAGE).run(...messageParams(MSG));
+  assert.equal((db.prepare(CHAT_ROWS_SINCE).all(T1) as unknown[]).length, 2);
+  db.prepare(HIDE_MESSAGE).run(...key);
+  const rows = db.prepare(CHAT_ROWS_SINCE).all(T1) as Record<string, unknown>[];
+  assert.deepEqual(rows.map((r) => r.packet_id), [4242]);
+  assert.equal(rows[0].ever_sent, 0);
+  assert.equal(pendingUploads(db).length, 2);
+});
+
+test("CHAT_ROWS_SINCE leaves out rows before the time, oldest first", () => {
+  const db = fresh();
+  db.prepare(INSERT_MESSAGE).run(...messageParams({ ...MSG, packet_id: 1, sent_at: T2 }));
+  db.prepare(INSERT_MESSAGE).run(...messageParams({ ...MSG, packet_id: 2, sent_at: T1 }));
+  db.prepare(INSERT_MESSAGE).run(...messageParams({ ...MSG, packet_id: 3, sent_at: "2026-11-25T00:00:00.000Z" }));
+  const rows = db.prepare(CHAT_ROWS_SINCE).all(T1) as Record<string, unknown>[];
+  assert.deepEqual(rows.map((r) => r.packet_id), [2, 1]);
+});
+
+test("migration 4 keeps existing SOS rows", () => {
+  const db = new DatabaseSync(":memory:");
+  for (const m of MIGRATIONS.slice(0, 3)) db.exec(m);
+  db.prepare(
+    "INSERT INTO messages (packet_id, sender_node_id, to_node_id, channel_index, message_type, text, status, sent_at, received_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  ).run(...messageParams(MSG));
+  for (const m of MIGRATIONS.slice(3)) db.exec(m);
+  const r = db.prepare("SELECT status_sync, ever_sent, hidden, sync FROM messages").get() as Record<string, unknown>;
+  assert.deepEqual({ ...r }, { status_sync: "none", ever_sent: 0, hidden: 0, sync: "pending" });
 });

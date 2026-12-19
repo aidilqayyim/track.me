@@ -4,7 +4,7 @@ import { ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Text } from "./Text";
 
-export const TAB_BAR_HEIGHT = 70;
+export const TAB_BAR_HEIGHT = 60;
 
 /** Gap from the screen bottom to the top of the floating tab bar's offset (the bar sits above this). */
 export function useTabBarBottom(): number {

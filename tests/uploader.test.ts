@@ -148,10 +148,24 @@ class FakeStore implements SyncStore {
     m.sync = "parked";
     m.error = error;
   }
+  async pendingStatusUpdates() {
+    return this.msgs.messages
+      .filter((m) => m.sync === "done" && m.status_sync === "pending")
+      .map(({ sync, error, status_sync, ...m }) => m);
+  }
+  async markStatusDone(r: MessageRow) {
+    const m = this.msgs.message(r.packet_id);
+    if (m.status === r.status) m.status_sync = "done";
+  }
+  async parkStatus(r: MessageRow, error: string) {
+    const m = this.msgs.message(r.packet_id);
+    m.status_sync = "parked";
+    m.error = error;
+  }
 }
 
 class MessageStore {
-  messages: (MessageRow & { sync: string; error?: string })[] = [];
+  messages: (MessageRow & { sync: string; error?: string; status_sync?: string })[] = [];
   addMessage(packetId: number, sender = "!0000000a") {
     this.messages.push({
       packet_id: packetId,
@@ -210,6 +224,11 @@ class FakeRemote implements Remote {
     this.calls.push(`messages ${rows.length}`);
     this.messageBatches.push(rows);
     return this.messageResult(rows, this.messageBatches.length);
+  }
+  statusResult: (m: MessageRow) => RemoteResult = () => OK;
+  async updateMessageStatus(m: MessageRow) {
+    this.calls.push(`status ${m.packet_id} ${m.status}`);
+    return this.statusResult(m);
   }
 }
 
@@ -472,4 +491,47 @@ test("a rejected message is parked; the rest of a failed batch still uploads", a
   assert.deepEqual(await runUpload(store, remote, OWN), { ok: true, uploaded: 1, parked: 1 });
   assert.equal(store.msgs.message(7).sync, "parked");
   assert.equal(store.msgs.message(8).sync, "done");
+});
+
+/** An own chat message already uploaded, whose status changed afterwards. */
+function uploadedWithNewStatus(store: FakeStore, packetId: number, status: MessageRow["status"]) {
+  store.msgs.addMessage(packetId, OWN);
+  const m = store.msgs.message(packetId);
+  Object.assign(m, { message_type: "chat", text: "On my way", status, sync: "done", status_sync: "pending" });
+}
+
+test("status updates go after message inserts and before alerts", async () => {
+  const store = new FakeStore();
+  store.msgs.addMessage(7);
+  uploadedWithNewStatus(store, 9, "delivered");
+  store.addAlert("!0000000a", RAISED);
+  const remote = new FakeRemote();
+  const r = await runUpload(store, remote, OWN);
+  assert.equal(r.ok, true);
+  assert.deepEqual(remote.calls, ["messages 1", "status 9 delivered", "alerts 1"]);
+  assert.equal(store.msgs.message(9).status_sync, "done");
+});
+
+test("a status update that fails with a network error stops the run and stays pending", async () => {
+  const store = new FakeStore();
+  uploadedWithNewStatus(store, 9, "failed");
+  store.addAlert("!0000000a", RAISED);
+  const remote = new FakeRemote();
+  remote.statusResult = () => err(undefined, 503);
+  const r = await runUpload(store, remote, OWN);
+  assert.equal(r.ok, false);
+  assert.equal(store.msgs.message(9).status_sync, "pending");
+  assert.deepEqual(remote.calls, ["status 9 failed"]);
+});
+
+test("a rejected status update (42501) is parked and the run goes on", async () => {
+  const store = new FakeStore();
+  uploadedWithNewStatus(store, 9, "delivered");
+  store.addAlert("!0000000a", RAISED);
+  const remote = new FakeRemote();
+  remote.statusResult = () => err("42501", 403);
+  const r = await runUpload(store, remote, OWN);
+  assert.equal(r.ok, true);
+  assert.equal(store.msgs.message(9).status_sync, "parked");
+  assert.deepEqual(remote.calls, ["status 9 delivered", "alerts 1"]);
 });

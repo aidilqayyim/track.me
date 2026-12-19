@@ -53,6 +53,15 @@ export const MIGRATIONS = [
   );
   CREATE INDEX messages_sync ON messages (sync, sent_at);
   `,
+  // Phase 6: chat. Own messages start with sync 'local' and upload only once the Heltec took
+  // them. status_sync: 'pending' when the status changed after the row was uploaded.
+  // hidden: "Delete from this phone" (the row still uploads; the app never deletes remotely).
+  `
+  ALTER TABLE messages ADD COLUMN status_sync TEXT NOT NULL DEFAULT 'none';
+  ALTER TABLE messages ADD COLUMN ever_sent INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE messages ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;
+  CREATE INDEX messages_status_sync ON messages (sync, status_sync);
+  `,
 ];
 
 // Merges like upsert_node: a missing value keeps the stored one, last_heard_at only moves
@@ -172,3 +181,85 @@ export const messageParams = (m: MessageRow): SqlValue[] => [
   m.sent_at,
   m.received_at,
 ];
+
+// Phase 6: chat. Param order is given on each; `sender, packet` always means
+// (sender_node_id, packet_id).
+
+/** Params: messageParams. Stays on the phone until MARK_HANDED. */
+export const INSERT_OWN_MESSAGE = `INSERT OR IGNORE INTO messages (${MESSAGE_COLUMNS}, sync) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'local')`;
+
+/** Params: sender, packet. The Heltec took it: queued for upload, and "sent" unless a routing
+ * reply already gave it a status (SET_ACK_STATUS can land first). */
+export const MARK_HANDED = `
+UPDATE messages SET status = CASE WHEN status = 'pending' THEN 'sent' ELSE status END, ever_sent = 1,
+  sync = CASE WHEN sync = 'local' THEN 'pending' ELSE sync END
+WHERE sender_node_id = ? AND packet_id = ?
+`;
+
+/** Params: status, sender, packet. Never changes a delivered message. A row already uploaded
+ * needs a separate status update. */
+export const SET_OWN_STATUS = `
+UPDATE messages SET status = ?,
+  status_sync = CASE WHEN sync = 'done' THEN 'pending' ELSE status_sync END
+WHERE sender_node_id = ? AND packet_id = ? AND status IS NOT 'delivered'
+`;
+
+/** Params: sent_at, sender, packet. Only a message that never left the phone. */
+export const REQUEUE_UNSENT = `
+UPDATE messages SET status = 'pending', sent_at = ?
+WHERE sender_node_id = ? AND packet_id = ? AND ever_sent = 0
+`;
+
+/** Params: sender, packet. */
+export const HIDE_MESSAGE = "UPDATE messages SET hidden = 1 WHERE sender_node_id = ? AND packet_id = ?";
+
+/** Params: since (ISO). The newest 2000 visible messages, chat and SOS, oldest first. */
+export const CHAT_ROWS_SINCE = `
+SELECT * FROM (
+  SELECT ${MESSAGE_COLUMNS}, ever_sent, rowid AS row_order FROM messages
+  WHERE hidden = 0 AND sent_at >= ? ORDER BY sent_at DESC, rowid DESC LIMIT 2000
+) ORDER BY sent_at, row_order
+`;
+
+/** Params: the uploaded status, sender, packet. An own chat message always sends its status as
+ * its own update: another phone may have uploaded its copy (status null) first, and then the
+ * ignored insert never set ours (DATABASE_SQL.md section 7). Other rows: only if the status
+ * changed while the upload was in flight. */
+export const MARK_MESSAGE_DONE = `
+UPDATE messages SET sync = 'done',
+  status_sync = CASE
+    WHEN message_type = 'chat' AND status IS NOT NULL THEN 'pending'
+    WHEN status IS ? THEN status_sync
+    ELSE 'pending' END
+WHERE sender_node_id = ? AND packet_id = ?
+`;
+
+export const PENDING_STATUS_UPDATES = `
+SELECT ${MESSAGE_COLUMNS} FROM messages WHERE sync = 'done' AND status_sync = 'pending' ORDER BY sent_at
+`;
+
+/** Params: the status that was sent, sender, packet. A newer status keeps it pending. */
+export const MARK_STATUS_DONE = `
+UPDATE messages SET status_sync = CASE WHEN status IS ? THEN 'done' ELSE status_sync END
+WHERE sender_node_id = ? AND packet_id = ?
+`;
+
+/** Params: status, sender, packet. A routing reply from the Heltec: it proves the Heltec took
+ * the message, so it is also marked sent-out and queued for upload (whichever comes first, this
+ * or MARK_HANDED). Never changes a delivered message. */
+export const SET_ACK_STATUS = `
+UPDATE messages SET status = ?, ever_sent = 1,
+  sync = CASE WHEN sync = 'local' THEN 'pending' ELSE sync END,
+  status_sync = CASE WHEN sync = 'done' THEN 'pending' ELSE status_sync END
+WHERE sender_node_id = ? AND packet_id = ? AND status IS NOT 'delivered'
+`;
+
+/** Params: own node ID, since (ISO). This phone's chat messages still waiting for the Heltec. */
+export const OWN_WAITING = `
+SELECT ${MESSAGE_COLUMNS}, ever_sent FROM messages
+WHERE sender_node_id = ? AND message_type = 'chat' AND status = 'pending' AND sent_at >= ?
+ORDER BY sent_at, rowid
+`;
+
+/** Params: sender, packet. One own message, for a routing reply. */
+export const GET_OWN_MESSAGE = `SELECT ${MESSAGE_COLUMNS}, ever_sent FROM messages WHERE sender_node_id = ? AND packet_id = ?`;

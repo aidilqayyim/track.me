@@ -43,6 +43,15 @@ export function createRemote(): Remote | null {
       safely(() =>
         supabase.from("messages").upsert(rows, { onConflict: "sender_node_id,packet_id", ignoreDuplicates: true }),
       ),
+    // Its own update: an ignored duplicate never overwrites status (section 7).
+    updateMessageStatus: (m) =>
+      safely(() =>
+        supabase
+          .from("messages")
+          .update({ status: m.status })
+          .eq("sender_node_id", m.sender_node_id)
+          .eq("packet_id", m.packet_id),
+      ),
     // Its own update: an ignored duplicate never overwrites resolved_at (section 7).
     resolveAlert: (a) =>
       safely(() =>

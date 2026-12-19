@@ -1,6 +1,6 @@
 // Upload queue (DATABASE_SQL.md section 7): nodes first, then positions, messages and alerts, in
 // batches with row-by-row retry on a failed batch and one action per error code. Alert
-// resolves that happen after an alert's upload go as their own update.
+// resolves and message status changes that happen after the upload go as their own update.
 // Imports types only, so Node's test runner can load it.
 import type { NodePatch, PositionRow } from "@/lib/sync/rows";
 
@@ -53,6 +53,11 @@ export interface SyncStore {
   pendingMessages(limit: number): Promise<MessageRow[]>;
   markMessagesDone(rows: MessageRow[]): Promise<void>;
   parkMessage(m: MessageRow, error: string): Promise<void>;
+  /** Uploaded messages whose status changed afterwards (Phase 6). */
+  pendingStatusUpdates(): Promise<MessageRow[]>;
+  /** Given the row as sent: a newer status keeps it pending. */
+  markStatusDone(m: MessageRow): Promise<void>;
+  parkStatus(m: MessageRow, error: string): Promise<void>;
 }
 
 export interface Remote {
@@ -61,6 +66,8 @@ export interface Remote {
   insertAlerts(rows: AlertRow[]): Promise<RemoteResult>;
   resolveAlert(a: AlertRow): Promise<RemoteResult>;
   insertMessages(rows: MessageUpload[]): Promise<RemoteResult>;
+  /** Its own update: an ignored duplicate never overwrites status (section 7). */
+  updateMessageStatus(m: MessageRow): Promise<RemoteResult>;
 }
 
 export type RunResult = { ok: boolean; uploaded: number; parked: number; error?: string };
@@ -238,6 +245,18 @@ export async function runUpload(
     label: (row) => `Message ${row.sender_node_id}/${row.packet_id}`,
   });
   if (messagesErr) return stop(messagesErr);
+
+  // Step 3b: status changes of messages uploaded before they changed (Phase 6).
+  for (const m of await store.pendingStatusUpdates()) {
+    const { error } = await remote.updateMessageStatus(m);
+    const v = classify(error);
+    if (v === "retry") return stop(error);
+    if (v === "done") await store.markStatusDone(m);
+    else {
+      await store.parkStatus(m, error?.message ?? "rejected");
+      log(`Status ${m.sender_node_id}/${m.packet_id} parked: ${error?.message}`);
+    }
+  }
 
   // Step 4: alerts, then resolves of alerts uploaded while still open.
   const alertsErr = await drain<AlertRow, AlertRow>({

@@ -14,12 +14,40 @@ export type IconName =
   | "warning"
   | "close"
   | "pin"
-  | "check";
+  | "check"
+  | "checks"
+  | "plus"
+  | "send"
+  | "back"
+  | "clock"
+  | "users";
 
 function Shapes({ name }: { name: IconName }) {
   switch (name) {
     case "check":
       return <Path d="M4 12.5 9.5 18 20 6.5" />;
+    case "checks":
+      return <Path d="M2 12.5 7 17.5 16.5 7M11 16.5l1 1L21.5 7" />;
+    case "plus":
+      return <Path d="M12 5v14M5 12h14" />;
+    case "send":
+      return <Path d="M21.5 2.5 11 13M21.5 2.5 15 21.5l-4-8.5-8.5-4Z" />;
+    case "back":
+      return <Path d="m15 18-6-6 6-6" />;
+    case "clock":
+      return (
+        <>
+          <Circle cx={12} cy={12} r={9} />
+          <Path d="M12 7v5l3 2" />
+        </>
+      );
+    case "users":
+      return (
+        <>
+          <Circle cx={9} cy={8} r={3.5} />
+          <Path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.6a3.5 3.5 0 0 1 0 6.8M18.5 14.2A6.5 6.5 0 0 1 21.5 20" />
+        </>
+      );
     case "chat":
       return <Path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z" />;
     case "nodes":

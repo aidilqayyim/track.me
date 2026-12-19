@@ -1,12 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { create, toBinary } from "@bufbuild/protobuf";
-import { Mesh, Portnums, Telemetry } from "@meshtastic/protobufs";
+import { Config, Mesh, Portnums, Telemetry } from "@meshtastic/protobufs";
 import {
   applyNodeUpdate,
+  chatMemberCount,
   deviceOfMessage,
   formatAgo,
   formatCoords,
+  isRelay,
   nodeStatus,
   positionLogLine,
   type NodeTable,
@@ -163,4 +165,44 @@ test("a reconnect to the same device keeps every dot, even when the device re-se
   t = applyNodeUpdate(t, from({ case: "nodeInfo", value: create(Mesh.NodeInfoSchema, { num: 0xf66fa0ac }) }), NOW + 60);
   assert.ok(Math.abs((t[0xf66fa0ac].lat ?? 0) - 3.0) < 1e-6);
   assert.ok(Math.abs((t[0xf66fa0ac].lon ?? 0) - 101.7) < 1e-6);
+});
+
+test("nodeInfo keeps the device role", () => {
+  const t = applyNodeUpdate(
+    {},
+    from({
+      case: "nodeInfo",
+      value: create(Mesh.NodeInfoSchema, {
+        num: 0x0b,
+        user: create(Mesh.UserSchema, { longName: "Relay", shortName: "RL", role: Config.Config_DeviceConfig_Role.ROUTER }),
+      }),
+    }),
+    NOW,
+  );
+  assert.equal(t[0x0b].deviceRole, Config.Config_DeviceConfig_Role.ROUTER);
+});
+
+test("isRelay is true for ROUTER, ROUTER_LATE and REPEATER only", () => {
+  const R = Config.Config_DeviceConfig_Role;
+  const n = (deviceRole?: number) => ({ nodeNum: 1, nodeId: "!00000001", deviceRole });
+  assert.equal(isRelay(n(R.ROUTER)), true);
+  assert.equal(isRelay(n(R.ROUTER_LATE)), true);
+  assert.equal(isRelay(n(R.REPEATER)), true);
+  assert.equal(isRelay(n(R.CLIENT)), false);
+  assert.equal(isRelay(n(undefined)), false);
+});
+
+test("chatMemberCount counts this phone's device plus the devices heard since pairing", () => {
+  const R = Config.Config_DeviceConfig_Role;
+  const since = NOW - 600;
+  const nodes = [
+    { nodeNum: 1, nodeId: "!00000001", lastHeard: NOW - 5000 }, // own, heard before pairing: still counted
+    { nodeNum: 2, nodeId: "!00000002", lastHeard: NOW - 10 }, // hiker heard since pairing
+    { nodeNum: 3, nodeId: "!00000003", lastHeard: NOW - 5000 }, // heard before pairing
+    { nodeNum: 4, nodeId: "!00000004", lastHeard: NOW - 10, deviceRole: R.ROUTER }, // relay: no app, can't chat
+    { nodeNum: 5, nodeId: "deleted_00000005", lastHeard: NOW - 10 },
+    { nodeNum: 6, nodeId: "!00000006" }, // never heard
+  ];
+  assert.equal(chatMemberCount(nodes, 1, since), 2);
+  assert.equal(chatMemberCount([], 1, since), 1);
 });

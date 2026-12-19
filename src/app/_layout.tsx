@@ -12,6 +12,7 @@ import { AreYouOkDialog } from "@/components/AreYouOkDialog";
 import { TabBar } from "@/components/TabBar";
 import { TopBars } from "@/components/TopBars";
 import { AlertsProvider } from "@/context/AlertsContext";
+import { ChatProvider } from "@/context/ChatContext";
 import { DeviceProvider } from "@/context/DeviceContext";
 import { NodesProvider } from "@/context/NodesContext";
 import { OkCheckProvider } from "@/context/OkCheckContext";
@@ -33,30 +34,32 @@ export default function RootLayout() {
             <AlertsProvider>
               <SosProvider>
                 <OkCheckProvider>
-                  <StatusBar style="dark" />
-                  <BackgroundKeeper />
-                  <TopBars />
-                  <View style={{ flex: 1 }}>
-                    <BlurTargetView ref={blurTarget} style={{ flex: 1 }}>
-                      {/* Tab order: Chat · Nodes · Map · Connect · Settings. The bar itself is TabBar. */}
-                      <Tabs
-                        backBehavior="initialRoute"
-                        // Build every tab at startup, so switching only shows a screen that's already there.
-                        screenOptions={{ headerShown: false, lazy: false, animation: "none" }}
-                        tabBar={() => null}
-                      >
-                        <Tabs.Screen name="messages" options={{ title: "Chat" }} />
-                        <Tabs.Screen name="nodes" options={{ title: "Nodes" }} />
-                        <Tabs.Screen name="index" options={{ title: "Map" }} />
-                        <Tabs.Screen name="pairing" options={{ title: "Connect" }} />
-                        <Tabs.Screen name="settings" options={{ title: "Settings" }} />
-                      </Tabs>
-                    </BlurTargetView>
-                    <TabBar blurTarget={blurTarget} />
-                  </View>
-                  <AlertDialog />
-                  <SosDialog />
-                  <AreYouOkDialog />
+                  <ChatProvider>
+                    <StatusBar style="dark" />
+                    <BackgroundKeeper />
+                    <TopBars />
+                    <View style={{ flex: 1 }}>
+                      <BlurTargetView ref={blurTarget} style={{ flex: 1 }}>
+                        {/* Tab order: Chat · Nodes · Map · Connect · Settings. The bar itself is TabBar. */}
+                        <Tabs
+                          backBehavior="initialRoute"
+                          // Build every tab at startup, so switching only shows a screen that's already there.
+                          screenOptions={{ headerShown: false, lazy: false, animation: "none" }}
+                          tabBar={() => null}
+                        >
+                          <Tabs.Screen name="messages" options={{ title: "Chat" }} />
+                          <Tabs.Screen name="nodes" options={{ title: "Nodes" }} />
+                          <Tabs.Screen name="index" options={{ title: "Map" }} />
+                          <Tabs.Screen name="pairing" options={{ title: "Connect" }} />
+                          <Tabs.Screen name="settings" options={{ title: "Settings" }} />
+                        </Tabs>
+                      </BlurTargetView>
+                      <TabBar blurTarget={blurTarget} />
+                    </View>
+                    <AlertDialog />
+                    <SosDialog />
+                    <AreYouOkDialog />
+                  </ChatProvider>
                 </OkCheckProvider>
               </SosProvider>
             </AlertsProvider>
