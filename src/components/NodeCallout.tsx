@@ -1,12 +1,13 @@
 import { View } from "react-native";
 import { Button } from "@/components/ui/Button";
+import { GlassCard } from "@/components/ui/Glass";
 import { Icon } from "@/components/ui/Icon";
 import { Row } from "@/components/ui/layout";
 import { PressableScale } from "@/components/ui/PressableScale";
 import { Text } from "@/components/ui/Text";
 import { colors } from "@/components/ui/theme";
 import { formatBattery } from "@/lib/mesh/deviceInfo";
-import { formatAgo, formatCoords, type MeshNode, type NodeStatus } from "@/lib/mesh/nodes";
+import { STATUS_LABEL, formatAgo, formatCoords, type MeshNode, type NodeStatus } from "@/lib/mesh/nodes";
 
 /** Dot colours on the map. */
 export const STATUS_COLOR: Record<NodeStatus, string> = {
@@ -15,10 +16,8 @@ export const STATUS_COLOR: Record<NodeStatus, string> = {
   silent: "#9ca3af",
 };
 
-export const STATUS_LABEL: Record<NodeStatus, string> = { you: "You", online: "Online", silent: "Silent" };
-
 const PILL: Record<NodeStatus, string> = {
-  you: "bg-info-soft text-info",
+  you: "bg-info-soft text-info-text",
   online: "bg-ok-soft text-ok",
   silent: "bg-card-alt text-muted",
 };
@@ -37,17 +36,17 @@ type Props = {
   nowSec: number;
   onClose(): void;
   /** Shown only when given (base phone, other nodes). */
-  request?: { busy: boolean; onPress(): void };
+  request?: { busy: boolean; disabled: boolean; onPress(): void };
   /** Shown only when given (base phone, a watched or alerted node). */
   stopWatching?(): void;
 };
 
 export function NodeCallout({ node, status, nowSec, onClose, request, stopWatching }: Props) {
   return (
-    <View className="gap-2 rounded-2xl border border-line bg-card p-[18px]">
+    <GlassCard className="gap-2 p-[18px]">
       <View className="mb-1 flex-row items-center gap-3">
         <View style={{ backgroundColor: STATUS_COLOR[status] }} className="h-3 w-3 rounded-full" />
-        <Text className="flex-1 text-base font-bold text-ink" numberOfLines={1}>
+        <Text className="flex-1 text-base font-bold text-ink">
           {node.longName || node.nodeId}
         </Text>
         <StatusPill status={status} />
@@ -67,13 +66,15 @@ export function NodeCallout({ node, status, nowSec, onClose, request, stopWatchi
       </Text>
       {request && (
         <Button
-          label={request.busy ? "Requesting…" : "Request position"}
+          label="Request position"
+          busyLabel="Requesting…"
           icon="pin"
           onPress={request.onPress}
-          disabled={request.busy}
+          disabled={request.disabled}
+          busy={request.busy}
         />
       )}
       {stopWatching && <Button label="Stop watching" tone="plain" icon="close" onPress={stopWatching} />}
-    </View>
+    </GlassCard>
   );
 }

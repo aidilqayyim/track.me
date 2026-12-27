@@ -2,7 +2,7 @@ import { useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { View } from "react-native";
 import { Button } from "@/components/ui/Button";
-import { Card, Hint, Row } from "@/components/ui/layout";
+import { Card, Note, Row, type NoteTone } from "@/components/ui/layout";
 import { OFFLINE_AREA, packPercent } from "@/lib/offlineArea";
 import { deletePack, downloadPack, findPack, packProgress, stopListening, type PackProgress } from "@/lib/offlinePack";
 
@@ -17,7 +17,8 @@ type State =
 
 export function OfflineMapSection() {
   const [state, setState] = useState<State>({ kind: "checking" });
-  const [message, setMessage] = useState<string | null>(null);
+  const [message, setMessage] = useState<{ tone: NoteTone; text: string } | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const downloading = useRef(false);
 
   const refresh = useCallback(async () => {
@@ -26,14 +27,16 @@ export function OfflineMapSection() {
       const pack = await findPack();
       if (!pack) return setState({ kind: "none" });
       const progress = await packProgress(pack);
+      // Still downloading since this page was last open: follow it again.
+      if (progress.active && !progress.complete) return void download(progress);
       setState(progress.complete ? { kind: "done", progress } : { kind: "partial", progress });
     } catch (e) {
       setState({ kind: "none" });
-      setMessage(e instanceof Error ? e.message : "Couldn't read the offline map");
+      setMessage({ tone: "alert", text: e instanceof Error ? e.message : "Couldn't read the offline map" });
     }
   }, []);
 
-  // Re-check each time the Connect tab is opened.
+  // Re-check each time the page is opened.
   useFocusEffect(
     useCallback(() => {
       void refresh();
@@ -48,42 +51,45 @@ export function OfflineMapSection() {
     [],
   );
 
-  const download = async () => {
+  const download = async (from?: PackProgress) => {
     setMessage(null);
     downloading.current = true;
-    setState({ kind: "downloading" });
+    setState({ kind: "downloading", progress: from });
     try {
       await downloadPack({
         onProgress: (progress) => {
           if (progress.complete) {
             downloading.current = false;
             setState({ kind: "done", progress });
-            setMessage("Offline map saved. The Map tab now works without internet in this area.");
+            setMessage({ tone: "ok", text: "Offline map saved. The Map page now works without internet in this area." });
           } else {
             setState({ kind: "downloading", progress });
           }
         },
         onError: (text) => {
           downloading.current = false;
-          setMessage(`Download stopped: ${text}`);
+          setMessage({ tone: "alert", text: `Download stopped: ${text}` });
           void refresh();
         },
       });
     } catch (e) {
       downloading.current = false;
-      setMessage(e instanceof Error ? e.message : "Download failed");
+      setMessage({ tone: "alert", text: e instanceof Error ? e.message : "Download failed" });
       void refresh();
     }
   };
 
   const remove = async () => {
     setMessage(null);
+    setDeleting(true);
     try {
       await deletePack();
       setState({ kind: "none" });
-      setMessage("Offline map deleted");
+      setMessage({ tone: "ok", text: "Offline map deleted" });
     } catch (e) {
-      setMessage(e instanceof Error ? e.message : "Couldn't delete the offline map");
+      setMessage({ tone: "alert", text: e instanceof Error ? e.message : "Couldn't delete the offline map" });
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -99,27 +105,30 @@ export function OfflineMapSection() {
             : `Downloaded (${mb(state.progress.bytes)})`;
 
   return (
-    <Card title="Offline map">
-      <Row label={OFFLINE_AREA.label} value={status} />
-      {state.kind === "downloading" && (
-        <View className="h-2 overflow-hidden rounded-full bg-card-alt">
-          <View
-            className="h-full rounded-full bg-ok"
-            style={{ width: `${packPercent(state.progress?.percentage)}%` }}
-          />
-        </View>
-      )}
+    <Card>
+      <View className="gap-3">
+        <Row label={OFFLINE_AREA.label} value={status} />
+        {state.kind === "downloading" && (
+          <View className="h-2 overflow-hidden rounded-full bg-card-alt">
+            <View
+              className="h-full rounded-full bg-ok"
+              style={{ width: `${packPercent(state.progress?.percentage)}%` }}
+            />
+          </View>
+        )}
+      </View>
       {state.kind === "none" && (
-        <Button label={`Download map (${OFFLINE_AREA.label})`} tone="success" onPress={download} />
+        <Button label={`Download map (${OFFLINE_AREA.label})`} tone="success" onPress={() => void download()} />
       )}
-      {state.kind === "partial" && <Button label="Resume download" tone="success" onPress={download} />}
+      {state.kind === "partial" && <Button label="Resume download" tone="success" disabled={deleting} onPress={() => void download()} />}
       {(state.kind === "done" || state.kind === "partial") && (
-        <Button label="Delete offline map" tone="plain" onPress={remove} />
+        <Button label="Delete offline map" busyLabel="Deleting…" tone="plain" busy={deleting} onPress={remove} />
       )}
       {state.kind !== "done" && (
-        <Hint>The same map as online, saved on the phone. Download it once while you have internet.</Hint>
+        <Note tone="info">The same map as online, saved on the phone.</Note>
       )}
-      {message && <Hint>{message}</Hint>}
+      {state.kind !== "done" && <Note tone="warn">Download it once while you have internet.</Note>}
+      {message && <Note tone={message.tone}>{message.text}</Note>}
     </Card>
   );
 }

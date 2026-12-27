@@ -35,6 +35,7 @@
       ],
       "expo-sqlite",
       "./plugins/withBackgroundService.js",
+      "./plugins/withFontScale.js",
       [
         "expo-camera",
         {

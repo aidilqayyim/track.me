@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { BROADCAST } from "../src/lib/mesh/textMessage.ts";
-import { QUICK_REPLIES, checkText, isStale, newPacketId, statusFromAck } from "../src/lib/chat/rules.ts";
+import { QUICK_REPLIES, checkText, isStale, newPacketId, statusFromAck, wrapLength } from "../src/lib/chat/rules.ts";
 
 test("checkText: a short text can be sent with no counter", () => {
   assert.deepEqual(checkText("hi"), { bytes: 2, canSend: true, showCounter: false });
@@ -99,4 +99,32 @@ test("newPacketId stays in 1..0xfffffffe", () => {
     const id = newPacketId();
     assert.ok(Number.isInteger(id) && id >= 1 && id <= 0xfffffffe);
   }
+});
+
+test("wrapLength: one line keeps the button beside the text", () => {
+  assert.equal(wrapLength(null, "hello", 1), null);
+});
+
+test("wrapLength: a second line gives the button its own row", () => {
+  assert.equal(wrapLength(null, "a".repeat(30), 2), 30);
+  assert.equal(wrapLength(null, "a\nb", 1), 3);
+});
+
+test("wrapLength: stays when the text fits one line only because it got wider", () => {
+  assert.equal(wrapLength(30, "a".repeat(30), 1), 30);
+  assert.equal(wrapLength(30, "a".repeat(33), 1), 30);
+});
+
+test("wrapLength: goes back once the text is shorter than where it wrapped", () => {
+  assert.equal(wrapLength(30, "a".repeat(29), 1), null);
+  assert.equal(wrapLength(30, "a\nb", 2), 30);
+});
+
+test("wrapLength: goes back after quick deleting, when the line count arrives late", () => {
+  const late = wrapLength(30, "a".repeat(23), 2);
+  assert.equal(wrapLength(late, "a".repeat(23), 1), null);
+});
+
+test("wrapLength: goes back when the box is emptied, whatever the last line count was", () => {
+  assert.equal(wrapLength(30, "", 3), null);
 });

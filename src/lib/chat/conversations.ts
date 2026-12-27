@@ -1,4 +1,5 @@
-// Chat rows → the conversation list (Phase 6): "Everyone" first, then one per person.
+// Chat rows → the conversation list (Phase 6): "Everyone" and one per person,
+// the newest message first.
 // Pure, so Node's test runner can load it.
 import type { MessageRow } from "@/lib/sync/uploader";
 
@@ -27,10 +28,9 @@ export function buildConversations(rows: MessageRow[], ownId: string, lastRead: 
     if (m.sender_node_id !== ownId && m.sent_at > (lastRead[key] ?? "")) c.unread++;
     byKey.set(key, c);
   }
-  const everyone = byKey.get(EVERYONE)!;
-  byKey.delete(EVERYONE);
-  const others = [...byKey.values()].sort((a, b) => (b.last!.sent_at > a.last!.sent_at ? 1 : -1));
-  return [everyone, ...others];
+  // "Everyone" with no messages goes last.
+  const at = (c: Conversation) => c.last?.sent_at ?? "";
+  return [...byKey.values()].sort((a, b) => (at(a) === at(b) ? 0 : at(b) > at(a) ? 1 : -1));
 }
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];

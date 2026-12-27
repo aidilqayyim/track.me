@@ -11,7 +11,14 @@ import {
 } from "@/lib/mesh/positionRequest";
 
 export type RequestPhase = "pending" | "success" | "error";
-export type ActiveRequest = { nodeNum: number; phase: RequestPhase; seq: number; fix?: { lat: number; lon: number } };
+export type ActiveRequest = {
+  nodeNum: number;
+  phase: RequestPhase;
+  seq: number;
+  fix?: { lat: number; lon: number };
+  /** The error: the request couldn't be handed to this phone's own device. Without it: no answer in time. */
+  notSent?: boolean;
+};
 
 type PositionRequestValue = {
   active: ActiveRequest | null;
@@ -52,11 +59,11 @@ export function PositionRequestProvider({ children }: { children: ReactNode }) {
   };
 
   // Ends the request `seq` only if it's still the current one.
-  const finish = useCallback((seq: number, phase: "success" | "error", fix?: { lat: number; lon: number }) => {
+  const finish = useCallback((seq: number, phase: "success" | "error", more: Pick<ActiveRequest, "fix" | "notSent"> = {}) => {
     const cur = activeRef.current;
     if (!cur || cur.seq !== seq || cur.phase !== "pending") return;
     clearTimers();
-    set({ ...cur, phase, fix });
+    set({ ...cur, phase, ...more });
     timers.current.push(
       setTimeout(() => {
         if (activeRef.current?.seq === seq) set(null);
@@ -75,7 +82,7 @@ export function PositionRequestProvider({ children }: { children: ReactNode }) {
       const seq = ++seqRef.current;
       set({ nodeNum, phase: "pending", seq });
       timers.current.push(setTimeout(() => finish(seq, "error"), REQUEST_TIMEOUT_MS));
-      sendToMesh(encodePositionRequest(nodeNum, randomId(), ownFixRef.current)).catch(() => finish(seq, "error"));
+      sendToMesh(encodePositionRequest(nodeNum, randomId(), ownFixRef.current)).catch(() => finish(seq, "error", { notSent: true }));
     },
     [sendToMesh, finish],
   );
@@ -86,7 +93,7 @@ export function PositionRequestProvider({ children }: { children: ReactNode }) {
         const cur = activeRef.current;
         if (!cur || cur.phase !== "pending") return;
         const fix = positionFrom(msg, cur.nodeNum);
-        if (fix) finish(cur.seq, "success", fix);
+        if (fix) finish(cur.seq, "success", { fix });
       }),
     [subscribe, finish],
   );

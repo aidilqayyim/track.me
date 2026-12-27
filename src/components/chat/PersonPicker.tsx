@@ -1,12 +1,13 @@
 // "+": pick someone to message. Every device heard since pairing, except this phone's own and
 // deleted_ ones; a router or repeater is labelled "relay". The dark backdrop fades in and out
-// (ease-in) while the sheet slides up from the bottom (user, 2026-12-20).
+// while the sheet slides up from the bottom (user, 2026-12-20).
 import { router, type Href } from "expo-router";
 import { useEffect, useRef, useState } from "react";
-import { Animated, Dimensions, Easing, Modal, Pressable, ScrollView, View } from "react-native";
+import { Animated, Dimensions, Modal, Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Avatar } from "@/components/chat/Avatar";
 import { Icon } from "@/components/ui/Icon";
+import { EASE } from "@/components/ui/motion";
 import { PressableScale } from "@/components/ui/PressableScale";
 import { Text } from "@/components/ui/Text";
 import { colors } from "@/components/ui/theme";
@@ -31,7 +32,7 @@ export function PersonPicker({ visible, onClose }: { visible: boolean; onClose()
     const anim = Animated.timing(progress, {
       toValue: visible ? 1 : 0,
       duration: 260,
-      easing: Easing.in(Easing.ease),
+      easing: EASE,
       useNativeDriver: true,
     });
     anim.start(({ finished }) => {
@@ -73,7 +74,7 @@ export function PersonPicker({ visible, onClose }: { visible: boolean; onClose()
                 accessibilityLabel={`Message ${n.longName || n.nodeId}`}
                 onPress={() => pick(n.nodeId)}
                 pressedScale={0.97}
-                className="flex-row items-center gap-3 rounded-3xl bg-card p-3"
+                className="flex-row items-center gap-3 rounded-3xl bg-panel p-3"
               >
                 <Avatar
                   nodeId={n.nodeId}
@@ -83,7 +84,7 @@ export function PersonPicker({ visible, onClose }: { visible: boolean; onClose()
                 />
                 <View className="flex-1">
                   <View className="flex-row items-center gap-2">
-                    <Text className="shrink font-semibold text-ink" numberOfLines={1}>
+                    <Text className="shrink font-semibold text-ink">
                       {n.longName || n.nodeId}
                     </Text>
                     {isRelay(n) && (

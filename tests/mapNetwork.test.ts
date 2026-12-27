@@ -38,8 +38,14 @@ test("the notice shows while offline, and for a minute after the map fails to do
   const now = 1_000_000;
   const text = "No internet · showing the saved offline map";
   assert.equal(MAP_OFFLINE_SHOW_MS, 60_000);
-  assert.equal(mapOfflineText(false, null, now), text);
-  assert.equal(mapOfflineText(true, now - 30_000, now), text);
-  assert.equal(mapOfflineText(true, now - 61_000, now), null);
-  assert.equal(mapOfflineText(true, null, now), null);
+  assert.equal(mapOfflineText(false, null, now, true), text);
+  assert.equal(mapOfflineText(true, now - 30_000, now, true), text);
+  assert.equal(mapOfflineText(true, now - 61_000, now, true), null);
+  assert.equal(mapOfflineText(true, null, now, true), null);
+});
+
+test("the notice only says there's a saved map when there is one", () => {
+  assert.equal(mapOfflineText(false, null, 0, false), "No internet · no offline map saved");
+  // Not known yet, just after the app starts.
+  assert.equal(mapOfflineText(false, null, 0, null), "No internet");
 });

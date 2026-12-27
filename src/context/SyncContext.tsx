@@ -10,6 +10,8 @@ import { runUpload } from "@/lib/sync/uploader";
 
 const DEBOUNCE_MS = 3000;
 const INTERVAL_MS = 30000;
+/** In the local app_state: when rows were last uploaded, kept across restarts. */
+const LAST_UPLOAD_KEY = "lastUploadAt";
 
 export type SyncState = {
   /** False when the Supabase settings are missing from .env. */
@@ -25,6 +27,9 @@ export type SyncState = {
 };
 
 const SyncContext = createContext<SyncState | null>(null);
+
+// Instead of Android's own long message. Not shown offline: the rows just wait for internet then.
+const UNREACHABLE = "The server didn't answer. Trying again by itself.";
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -48,6 +53,13 @@ export function SyncProvider({ children }: { children: ReactNode }) {
 
   ownIdRef.current = pairing?.nodeId ?? info.nodeId;
 
+  useEffect(() => {
+    void dbPromise
+      .then((db) => db.getState(LAST_UPLOAD_KEY))
+      .then((at) => at && setLastUploadAt((newer) => newer ?? at))
+      .catch((e) => console.warn("[sync] last upload", e));
+  }, [dbPromise]);
+
   const refreshCounts = useCallback(async () => {
     try {
       setCounts(await (await dbPromise).positionCounts());
@@ -68,12 +80,17 @@ export function SyncProvider({ children }: { children: ReactNode }) {
         console.warn(`[sync] ${m}`);
         setLastError(m);
       });
+      if (r.uploaded > 0) {
+        const at = new Date().toISOString();
+        setLastUploadAt(at);
+        await db.setState(LAST_UPLOAD_KEY, at);
+      }
       if (r.ok) {
         attemptRef.current = 0;
-        if (ownIdRef.current) setLastUploadAt(new Date().toISOString());
         if (r.parked === 0) setLastError(undefined);
       } else {
-        setLastError(r.error ?? "Upload failed, will retry");
+        if (!r.unreachable) setLastError(r.error ?? "Upload failed, will retry");
+        else if (onlineRef.current) setLastError(UNREACHABLE);
         retryTimer.current = setTimeout(() => void runRef.current(), backoffDelayMs(attemptRef.current++));
       }
     } catch (e) {
@@ -126,6 +143,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
       const cameOnline = next && !onlineRef.current;
       onlineRef.current = next;
       setOnline(next);
+      if (!next) setLastError((e) => (e === UNREACHABLE ? undefined : e));
       if (cameOnline) void runRef.current();
     };
     Network.getNetworkStateAsync().then(apply, () => {});

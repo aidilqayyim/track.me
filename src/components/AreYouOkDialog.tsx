@@ -1,8 +1,9 @@
 // The hiker's "Are you OK?" box (Phase 5b-5), in the same style as the Signal lost box: over every
 // tab, with the siren, for 60 s. No answer sends the SOS by itself.
 import { useEffect, useState } from "react";
-import { Modal, View } from "react-native";
+import { ScrollView, View } from "react-native";
 import { Fact, Pulse } from "@/components/AlertDialog";
+import { FadeModal } from "@/components/ui/FadeModal";
 import { Icon } from "@/components/ui/Icon";
 import { PressableScale } from "@/components/ui/PressableScale";
 import { Text } from "@/components/ui/Text";
@@ -29,18 +30,19 @@ export function AreYouOkDialog() {
 
   return (
     // The back button doesn't close it: only "I'm OK" answers.
-    <Modal visible={askingUntilMs !== null} transparent animationType="fade" statusBarTranslucent onRequestClose={() => {}}>
-      <View className="flex-1 items-center justify-center bg-black/60 px-5">
-        <View className="w-full max-w-[420px] overflow-hidden rounded-3xl bg-card">
+    <FadeModal visible={askingUntilMs !== null} onRequestClose={() => {}}>
+      <View className="flex-1 items-center justify-center bg-black/60 px-5 py-12">
+        <View className="w-full shrink max-w-[420px] overflow-hidden rounded-3xl bg-card">
           <View className="flex-row items-center gap-4 bg-danger px-5 py-4">
             <Pulse />
             <View className="flex-1">
-              <Text className="text-2xl font-extrabold text-white">Are you OK?</Text>
+              <Text className="text-[21px] font-extrabold text-white">Are you OK?</Text>
               <Text className="text-sm text-white/85">You haven't moved for a while</Text>
             </View>
           </View>
 
-          <View className="gap-3 p-5">
+          {/* Only this part scrolls, so the button below is always on screen: several hikers at once, or large text. */}
+          <ScrollView style={{ flexGrow: 0, flexShrink: 1 }} contentContainerClassName="gap-3 px-5 pt-5">
             <View className="flex-row gap-3">
               <Fact label="Not moved for" value={`${minutes} min`} />
               <Fact label="SOS sent in" value={`${left} s`} />
@@ -54,7 +56,8 @@ export function AreYouOkDialog() {
             <Text className="text-sm text-muted">
               If you don't answer, an SOS with your position goes to the base.
             </Text>
-
+          </ScrollView>
+          <View className="px-5 pb-5 pt-3">
             <PressableScale
               accessibilityRole="button"
               accessibilityLabel="I'm OK"
@@ -67,6 +70,6 @@ export function AreYouOkDialog() {
           </View>
         </View>
       </View>
-    </Modal>
+    </FadeModal>
   );
 }

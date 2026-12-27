@@ -13,8 +13,11 @@ export function isMapNetworkError(message: string): boolean {
   return DOWNLOAD_FAILED.test(message);
 }
 
-/** The Map's notice: while the phone is offline, or the map failed to download in the last minute. */
-export function mapOfflineText(online: boolean, lastFailMs: number | null, nowMs: number): string | null {
+/** The notice while the phone is offline, or the map failed to download in the last minute.
+ * `saved`: whether the whole offline map is on the phone; null while that isn't known yet. */
+export function mapOfflineText(online: boolean, lastFailMs: number | null, nowMs: number, saved: boolean | null): string | null {
   const failedRecently = lastFailMs !== null && nowMs - lastFailMs <= MAP_OFFLINE_SHOW_MS;
-  return !online || failedRecently ? "No internet · showing the saved offline map" : null;
+  if (online && !failedRecently) return null;
+  if (saved === null) return "No internet";
+  return saved ? "No internet · showing the saved offline map" : "No internet · no offline map saved";
 }

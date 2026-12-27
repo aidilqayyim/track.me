@@ -20,7 +20,19 @@ export type IconName =
   | "send"
   | "back"
   | "clock"
-  | "users";
+  | "users"
+  | "unlinked"
+  | "bluetooth"
+  | "search"
+  | "chevron"
+  | "info"
+  | "book"
+  | "star"
+  | "heart"
+  | "sync"
+  | "download"
+  | "phone"
+  | "eye";
 
 function Shapes({ name }: { name: IconName }) {
   switch (name) {
@@ -48,6 +60,59 @@ function Shapes({ name }: { name: IconName }) {
           <Path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.6a3.5 3.5 0 0 1 0 6.8M18.5 14.2A6.5 6.5 0 0 1 21.5 20" />
         </>
       );
+    // A broken link: the chain faded behind the line through it.
+    case "unlinked":
+      return (
+        <>
+          <Path
+            opacity={0.5}
+            d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"
+          />
+          <Path d="M3 3l18 18" />
+        </>
+      );
+    case "search":
+      return (
+        <>
+          <Circle cx={11} cy={11} r={7} />
+          <Path d="m20.5 20.5-4.5-4.5" />
+        </>
+      );
+    case "chevron":
+      return <Path d="m9 18 6-6-6-6" />;
+    case "info":
+      return (
+        <>
+          <Circle cx={12} cy={12} r={9} />
+          <Path d="M12 11v5.5M12 7.5h.01" />
+        </>
+      );
+    case "book":
+      return <Path d="M12 6.5C10.5 5 8 4.5 3 4.5v14c5 0 7.5.5 9 2 1.5-1.5 4-2 9-2v-14c-5 0-7.5.5-9 2ZM12 6.5v14" />;
+    case "star":
+      return <Path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3l-5.6 2.9 1.1-6.2L3 9.6l6.2-.9Z" />;
+    case "heart":
+      return <Path d="M12 20.5S3 15.3 3 9.2A4.7 4.7 0 0 1 12 7a4.7 4.7 0 0 1 9 2.2c0 6.1-9 11.3-9 11.3Z" />;
+    case "sync":
+      return <Path d="M3 12a9 9 0 0 1 15.3-6.4L21 8M21 3v5h-5M21 12a9 9 0 0 1-15.3 6.4L3 16M3 21v-5h5" />;
+    case "download":
+      return <Path d="M12 3v12M7 10.5l5 5 5-5M4 20.5h16" />;
+    case "phone":
+      return (
+        <>
+          <Rect x={6} y={2} width={12} height={20} rx={3} />
+          <Path d="M11 18.5h2" />
+        </>
+      );
+    case "eye":
+      return (
+        <>
+          <Path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" />
+          <Circle cx={12} cy={12} r={3} />
+        </>
+      );
+    case "bluetooth":
+      return <Path d="m7 7 10 10-5 5V2l5 5L7 17" />;
     case "chat":
       return <Path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z" />;
     case "nodes":
@@ -119,15 +184,6 @@ export function Icon({ name, size = 23, color = colors.info }: { name: IconName;
       strokeLinejoin="round"
     >
       <Shapes name={name} />
-    </Svg>
-  );
-}
-
-/** Track.Me's mark: two peaks, in a round white badge. */
-export function Logo({ size = 56 }: { size?: number }) {
-  return (
-    <Svg width={size * 0.6} height={size * 0.6} viewBox="0 0 40 40" fill="none" stroke={colors.ok} strokeWidth={3.2} strokeLinecap="round" strokeLinejoin="round">
-      <Path d="M4 31 15 12l7 11 5-7 9 15" />
     </Svg>
   );
 }

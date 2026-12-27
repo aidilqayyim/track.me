@@ -535,3 +535,19 @@ test("a rejected status update (42501) is parked and the run goes on", async () 
   assert.equal(store.msgs.message(9).status_sync, "parked");
   assert.deepEqual(remote.calls, ["status 9 delivered", "alerts 1"]);
 });
+
+test("no answer from the server is told apart from an error it sent back", async () => {
+  const run = async (result: RemoteResult) => {
+    const store = new FakeStore();
+    store.addNode(OWN);
+    return runUpload(store, { upsertNode: async () => result } as unknown as Remote, OWN);
+  };
+  const noAnswer = await run({ error: { code: "", status: 0, message: "fetch failed: Unable to resolve host" } });
+  assert.equal(noAnswer.ok, false);
+  assert.equal(noAnswer.unreachable, true);
+  const thrown = await run({ error: { message: "Network request failed" } });
+  assert.equal(thrown.unreachable, true);
+  const serverError = await run({ error: { code: "", status: 503, message: "busy" } });
+  assert.equal(serverError.unreachable, false);
+  assert.equal(serverError.error, "busy");
+});

@@ -1,15 +1,16 @@
-// Chat tab: "Everyone" first, then one row per person, newest first. "+" starts a direct message.
+// Messages page: "Everyone" and one row per person, the newest message first. "+" starts a direct message.
 import { router, type Href } from "expo-router";
 import { useState } from "react";
 import { View } from "react-native";
 import { Avatar } from "@/components/chat/Avatar";
 import { PersonPicker } from "@/components/chat/PersonPicker";
 import { Icon } from "@/components/ui/Icon";
-import { Screen, useTabBarSpace } from "@/components/ui/layout";
+import { Card, Hint, Screen, useTabBarSpace } from "@/components/ui/layout";
 import { PressableScale } from "@/components/ui/PressableScale";
 import { Text } from "@/components/ui/Text";
 import { useChat } from "@/context/ChatContext";
 import { useDevice } from "@/context/DeviceContext";
+import { usePanel } from "@/context/MapPictureContext";
 import { useNodes } from "@/context/NodesContext";
 import { EVERYONE, dayLabel, type Conversation } from "@/lib/chat/conversations";
 import { sosLineText, sosLines } from "@/lib/chat/sosLines";
@@ -25,6 +26,7 @@ function whenOf(iso: string): string {
 function ConversationRow({ c }: { c: Conversation }) {
   const { nameOf } = useChat();
   const { pairing } = useDevice();
+  const panel = usePanel();
   const { nodes, nowSec, thresholdMinutes, myNodeNum } = useNodes();
   const ownId = pairing?.nodeId;
   const everyone = c.key === EVERYONE;
@@ -52,12 +54,13 @@ function ConversationRow({ c }: { c: Conversation }) {
       accessibilityLabel={`${everyone ? "Everyone" : nameOf(c.key)}${c.unread ? `, ${c.unread} unread` : ""}`}
       onPress={() => router.navigate(`/messages/${c.key}` as Href)}
       pressedScale={0.97}
-      className="flex-row items-center gap-3 rounded-3xl bg-card p-4"
+      style={panel}
+      className="flex-row items-center gap-3 rounded-3xl p-4"
     >
       <Avatar everyone={everyone} nodeId={c.key} shortName={node?.shortName} online={online} />
       <View className="flex-1 gap-1">
         <View className="flex-row items-center justify-between gap-2">
-          <Text className="shrink text-base font-bold text-ink" numberOfLines={1}>
+          <Text className="shrink text-base font-bold text-ink" numberOfLines={2}>
             {everyone ? "Everyone" : nameOf(c.key)}
           </Text>
           {c.last && <Text className="text-xs text-faint">{whenOf(c.last.sent_at)}</Text>}
@@ -67,7 +70,7 @@ function ConversationRow({ c }: { c: Conversation }) {
             {preview}
           </Text>
           {c.unread > 0 && (
-            <View className="min-w-[24px] items-center rounded-full bg-info px-2 py-0.5">
+            <View className="min-w-[24px] items-center rounded-full bg-info-text px-2 py-0.5">
               <Text className="text-xs font-bold text-white">{c.unread}</Text>
             </View>
           )}
@@ -85,8 +88,12 @@ export default function MessagesScreen() {
 
   return (
     <View className="flex-1">
-      <Screen title="Chat">
-        {!pairing && <Text className="text-muted">Pair with your device on the Connect tab to start chatting.</Text>}
+      <Screen title="Messages">
+        {!pairing && (
+          <Card>
+            <Hint>Pair with your device on the Connect page to start chatting.</Hint>
+          </Card>
+        )}
         {pairing && conversations.map((c) => <ConversationRow key={c.key} c={c} />)}
       </Screen>
       {pairing && (

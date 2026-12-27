@@ -27,6 +27,16 @@ export function checkText(text: string): TextCheck {
   return out;
 }
 
+/** The text length at which the message box went from one line to its taller layout, or null while
+ * it's on one line. The taller layout gives the text more width, so text that wrapped can fit on one
+ * line there: it only goes back once the text is shorter than where it wrapped, or it would flip
+ * back and forth. */
+export function wrapLength(prev: number | null, text: string, lines: number): number | null {
+  if (text === "") return null;
+  if (lines > 1 || text.includes("\n")) return prev ?? text.length;
+  return prev !== null && text.length >= prev ? prev : null;
+}
+
 export function isStale(sentAtIso: string, nowMs: number): boolean {
   return nowMs - Date.parse(sentAtIso) >= EXPIRE_MS;
 }

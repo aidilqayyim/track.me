@@ -43,6 +43,8 @@ export class MeshtasticLink {
   private subs: Subscription[] = [];
   private draining: Promise<void> = Promise.resolve();
   private closedByUs = false;
+  /** The name the device shows over Bluetooth, e.g. "Meshtastic_f074". */
+  name: string | null = null;
 
   private constructor(
     private readonly deviceId: string,
@@ -52,7 +54,8 @@ export class MeshtasticLink {
   static async connect(deviceId: string, handlers: Handlers): Promise<MeshtasticLink> {
     const link = new MeshtasticLink(deviceId, handlers);
     const m = ble();
-    await m.connectToDevice(deviceId, { requestMTU: 512 });
+    const device = await m.connectToDevice(deviceId, { requestMTU: 512 });
+    link.name = device.name ?? device.localName;
     try {
       await m.discoverAllServicesAndCharacteristicsForDevice(deviceId);
       link.subs.push(
@@ -121,6 +124,11 @@ export class MeshtasticLink {
       TORADIO_UUID,
       bytesToBase64(bytes),
     );
+  }
+
+  /** How strongly the phone hears the device now, in dBm. */
+  async readRssi(): Promise<number | null> {
+    return (await ble().readRSSIForDevice(this.deviceId)).rssi;
   }
 
   async disconnect(): Promise<void> {

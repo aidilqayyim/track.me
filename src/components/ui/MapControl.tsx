@@ -1,10 +1,13 @@
-// Round floating button on the map.
-import { View } from "react-native";
+// Round floating button on the map, in the navigation bar's glass (user, 2026-12-28).
+import { useRef } from "react";
+import { Animated, Pressable, StyleSheet, View } from "react-native";
+import { GlassCircle } from "./Glass";
 import { Icon, type IconName } from "./Icon";
-import { PressableScale } from "./PressableScale";
+import { EASE } from "./motion";
 import { colors } from "./theme";
 
-const SHADOW = {
+/** For the messages over the map. */
+export const MAP_SHADOW = {
   shadowColor: colors.ink,
   shadowOffset: { width: 0, height: 4 },
   shadowOpacity: 0.16,
@@ -12,23 +15,46 @@ const SHADOW = {
   elevation: 4,
 };
 
-type Props = { icon: IconName; label: string; onPress(): void; color?: string; active?: boolean };
+const SIZE = 50;
 
-export function MapControl({ icon, label, onPress, color = colors.info, active = false }: Props) {
+const circle = {
+  width: SIZE,
+  height: SIZE,
+  borderRadius: SIZE / 2,
+  alignItems: "center",
+  justifyContent: "center",
+  // No shadow (user, 2026-12-28).
+} as const;
+
+/** A faint blue line around the button (user, 2026-12-28). */
+const outline = {
+  ...StyleSheet.absoluteFill,
+  borderRadius: SIZE / 2,
+  borderWidth: 1,
+  borderColor: "rgba(59, 130, 246, 0.35)",
+} as const;
+
+type Props = { icon: IconName; label: string; onPress(): void; color?: string };
+
+/** Held down, the glass stays put and the icon shrinks, like the Map circle in the bar. */
+export function MapControl({ icon, label, onPress, color = colors.info }: Props) {
+  const scale = useRef(new Animated.Value(1)).current;
+  const to = (toValue: number) =>
+    Animated.timing(scale, { toValue, duration: toValue === 1 ? 180 : 100, easing: EASE, useNativeDriver: true }).start();
   return (
-    <PressableScale
+    <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
       onPress={onPress}
-      pressedScale={0.88}
-      style={SHADOW}
-      className={`h-12 w-12 items-center justify-center rounded-full border border-line ${active ? "bg-info-soft" : "bg-card"}`}
+      onPressIn={() => to(0.88)}
+      onPressOut={() => to(1)}
+      style={circle}
     >
-      <View>
-        <Icon name={icon} size={23} color={color} />
-      </View>
-    </PressableScale>
+      <GlassCircle r={SIZE / 2} />
+      <View pointerEvents="none" style={outline} />
+      <Animated.View style={{ transform: [{ scale }] }}>
+        <Icon name={icon} size={25} color={color} />
+      </Animated.View>
+    </Pressable>
   );
 }
-
-export const MAP_SHADOW = SHADOW;

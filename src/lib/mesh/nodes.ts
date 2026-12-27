@@ -14,12 +14,22 @@ export type MeshNode = {
   lastHeard?: number;
   batteryLevel?: number;
   hopsAway?: number;
+  /** LoRa signal (dB and dBm) of the last packet heard straight from this node, not through others. */
+  snr?: number;
+  rssi?: number;
   /** Meshtastic device role (`Config.Config_DeviceConfig_Role`), from the node's user info. */
   deviceRole?: number;
 };
 
 export type NodeTable = Record<number, MeshNode>;
 export type NodeStatus = "you" | "online" | "silent";
+export const STATUS_LABEL: Record<NodeStatus, string> = { you: "You", online: "Online", silent: "Silent" };
+
+/** Which map dot lies on top when several are at one place: a hiker in trouble, then you, then the others. */
+export function drawRank(node: { nodeNum: number }, inTrouble: boolean, myNodeNum: number | undefined): number {
+  if (inTrouble) return 2;
+  return node.nodeNum === myNodeNum ? 1 : 0;
+}
 
 const idOf = (num: number) => "!" + (num >>> 0).toString(16).padStart(8, "0");
 
@@ -40,6 +50,14 @@ function userPatch(u: Mesh.User | undefined): Partial<MeshNode> {
   return u ? { longName: u.longName, shortName: u.shortName, deviceRole: u.role } : {};
 }
 
+/** How a packet reached us: hops, and the signal when it came straight from the sender. */
+function linkPatch(p: Mesh.MeshPacket): Partial<MeshNode> {
+  if (!p.hopStart || p.hopStart < p.hopLimit) return {}; // Not known.
+  const hopsAway = p.hopStart - p.hopLimit;
+  if (hopsAway > 0) return { hopsAway, snr: undefined, rssi: undefined };
+  return p.rxRssi ? { hopsAway, snr: p.rxSnr, rssi: p.rxRssi } : { hopsAway };
+}
+
 /** The connected device's own node number, from the myInfo message it sends first on connect. */
 export function deviceOfMessage(msg: Mesh.FromRadio): number | undefined {
   return msg.payloadVariant.case === "myInfo" ? msg.payloadVariant.value.myNodeNum : undefined;
@@ -55,12 +73,13 @@ export function applyNodeUpdate(table: NodeTable, msg: Mesh.FromRadio, nowSec: n
       ...(n.deviceMetrics?.batteryLevel !== undefined ? { batteryLevel: n.deviceMetrics.batteryLevel } : {}),
       ...(n.lastHeard ? { lastHeard: n.lastHeard } : {}),
       ...(n.hopsAway !== undefined ? { hopsAway: n.hopsAway } : {}),
+      ...(n.hopsAway ? { snr: undefined, rssi: undefined } : n.snr ? { snr: n.snr } : {}),
     });
   }
   if (v.case !== "packet" || v.value.payloadVariant.case !== "decoded") return table;
   const packet = v.value;
   const data = v.value.payloadVariant.value;
-  const heard = { lastHeard: packet.rxTime || nowSec };
+  const heard = { lastHeard: packet.rxTime || nowSec, ...linkPatch(packet) };
   try {
     switch (data.portnum) {
       case Portnums.PortNum.POSITION_APP:
@@ -153,4 +172,50 @@ export function positionLogLine(msg: Mesh.FromRadio, nowSec: number): string | n
   } catch {
     return null;
   }
+}
+
+export type LoraSignal = "Good" | "Fair" | "Bad";
+
+const P = Config.Config_LoRaConfig_ModemPreset;
+/** The weakest signal (SNR, dB) each preset can still decode; -17.5 for the rest. */
+const SNR_LIMIT: Record<number, number> = {
+  [P.VERY_LONG_SLOW]: -20,
+  [P.LONG_SLOW]: -20,
+  [P.MEDIUM_SLOW]: -15,
+  [P.MEDIUM_FAST]: -12.5,
+  [P.SHORT_SLOW]: -10,
+  [P.SHORT_FAST]: -7.5,
+  [P.SHORT_TURBO]: -7.5,
+};
+
+/** Signal in words, close to the Meshtastic app's rule. null: no reading. */
+export function loraSignal(snr: number | undefined, rssi: number | undefined, preset: number | undefined): LoraSignal | null {
+  if (snr === undefined) return null;
+  const limit = (preset !== undefined ? SNR_LIMIT[preset] : undefined) ?? -17.5;
+  const dbm = rssi ?? 0; // The device's own node list has no RSSI.
+  if (snr > limit && dbm > -115) return "Good";
+  return snr <= limit - 7.5 || dbm <= -120 ? "Bad" : "Fair";
+}
+
+/** Meshtastic device role in words, e.g. "Client" or "Router". */
+export function deviceRoleText(role: number | undefined): string | undefined {
+  const name = role === undefined ? undefined : Config.Config_DeviceConfig_Role[role];
+  return name
+    ?.split("_")
+    .map((w) => w[0] + w.slice(1).toLowerCase())
+    .join(" ");
+}
+
+/** "28/12/2026, 12:04 AM" in the phone's local time. */
+export function formatHeard(epochSec: number): string {
+  const d = new Date(epochSec * 1000);
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${two(d.getDate())}/${two(d.getMonth() + 1)}/${d.getFullYear()}, ${formatClock(epochSec).toUpperCase()}`;
+}
+
+/** Nodes whose name, short name or ID contains the search text. */
+export function findNodes(nodes: MeshNode[], search: string): MeshNode[] {
+  const q = search.trim().toLowerCase();
+  if (!q) return nodes;
+  return nodes.filter((n) => [n.longName, n.shortName, n.nodeId].some((t) => t?.toLowerCase().includes(q)));
 }

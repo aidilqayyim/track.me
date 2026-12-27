@@ -70,7 +70,14 @@ export interface Remote {
   updateMessageStatus(m: MessageRow): Promise<RemoteResult>;
 }
 
-export type RunResult = { ok: boolean; uploaded: number; parked: number; error?: string };
+export type RunResult = {
+  ok: boolean;
+  uploaded: number;
+  parked: number;
+  error?: string;
+  /** Stopped because no answer came back (no internet, or the server is away), not by an error it sent. */
+  unreachable?: boolean;
+};
 
 export const BATCH_SIZE = 100;
 
@@ -149,7 +156,12 @@ export async function runUpload(
 ): Promise<RunResult> {
   const result: RunResult = { ok: true, uploaded: 0, parked: 0 };
   if (!ownNodeId) return result;
-  const stop = (e: RemoteError | null): RunResult => ({ ...result, ok: false, error: e?.message });
+  const stop = (e: RemoteError | null): RunResult => ({
+    ...result,
+    ok: false,
+    error: e?.message,
+    unreachable: !e?.code && !e?.status,
+  });
 
   // Step 1: nodes, through upsert_node.
   for (const node of await store.pendingNodes()) {

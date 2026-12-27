@@ -11,10 +11,16 @@ const STATE: Record<string, string> = {
   reconnecting: "Reconnecting…",
 };
 
+/** The connection state in words, for the bar and the Connect page. */
+export function connectionStateText(status: string): string {
+  return STATE[status] ?? status;
+}
+
 export function connectionBarText(status: string, error: string | undefined, isBase: boolean): BarText | null {
-  if (status === "ready") return null;
+  // Connecting shows on the Connect page only (user, 2026-12-28). A lost link stays "reconnecting".
+  if (status === "ready" || status === "connecting" || status === "syncing") return null;
   const paused = isBase ? " · alerts paused" : "";
   if (status === "error") return { text: `${error ?? "Device error"}${paused}`, tone: "danger" };
   if (status === "idle") return isBase ? { text: "Not connected to your device · alerts paused", tone: "warn" } : null;
-  return { text: `${STATE[status] ?? status}${paused}`, tone: "warn" };
+  return { text: `${connectionStateText(status)}${paused}`, tone: "warn" };
 }

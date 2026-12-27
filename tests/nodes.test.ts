@@ -5,6 +5,10 @@ import { Config, Mesh, Portnums, Telemetry } from "@meshtastic/protobufs";
 import {
   applyNodeUpdate,
   chatMemberCount,
+  deviceRoleText,
+  findNodes,
+  formatHeard,
+  loraSignal,
   deviceOfMessage,
   formatAgo,
   formatCoords,
@@ -205,4 +209,78 @@ test("chatMemberCount counts this phone's device plus the devices heard since pa
   ];
   assert.equal(chatMemberCount(nodes, 1, since), 2);
   assert.equal(chatMemberCount([], 1, since), 1);
+});
+
+function heardPacket(hopStart: number, hopLimit: number, rxSnr: number, rxRssi: number) {
+  return from({
+    case: "packet",
+    value: create(Mesh.MeshPacketSchema, {
+      from: 7,
+      hopStart,
+      hopLimit,
+      rxSnr,
+      rxRssi,
+      payloadVariant: {
+        case: "decoded",
+        value: create(Mesh.DataSchema, { portnum: Portnums.PortNum.POSITION_APP, payload: pos(3, 101) }),
+      },
+    }),
+  });
+}
+
+test("a packet heard directly gives the signal, and a relayed one gives the hops instead", () => {
+  let t = applyNodeUpdate({}, heardPacket(3, 3, 6.5, -80), NOW);
+  assert.deepEqual([t[7].hopsAway, t[7].snr, t[7].rssi], [0, 6.5, -80]);
+  // Relayed: the reading belongs to the relay, not to this node.
+  t = applyNodeUpdate(t, heardPacket(3, 1, 9, -60), NOW);
+  assert.deepEqual([t[7].hopsAway, t[7].snr, t[7].rssi], [2, undefined, undefined]);
+  // A replayed or own packet has no reading: keep what we know.
+  t = applyNodeUpdate(applyNodeUpdate({}, heardPacket(3, 3, 6.5, -80), NOW), heardPacket(0, 0, 0, 0), NOW);
+  assert.deepEqual([t[7].hopsAway, t[7].snr, t[7].rssi], [0, 6.5, -80]);
+});
+
+test("the device's own node list gives the signal of a direct neighbour", () => {
+  const info = (hopsAway: number, snr: number) =>
+    applyNodeUpdate({}, from({ case: "nodeInfo", value: create(Mesh.NodeInfoSchema, { num: 7, hopsAway, snr }) }), NOW)[7].snr;
+  assert.equal(info(0, 5.25), 5.25);
+  assert.equal(info(2, 5.25), undefined);
+  assert.equal(info(0, 0), undefined);
+});
+
+test("LoRa signal in words, by Meshtastic's rule", () => {
+  const LONG_FAST = Config.Config_LoRaConfig_ModemPreset.LONG_FAST;
+  assert.equal(loraSignal(6, -80, LONG_FAST), "Good");
+  assert.equal(loraSignal(6, -117, LONG_FAST), "Fair");
+  assert.equal(loraSignal(-19, -110, LONG_FAST), "Fair");
+  assert.equal(loraSignal(-26, -110, LONG_FAST), "Bad");
+  assert.equal(loraSignal(6, -121, LONG_FAST), "Bad");
+  assert.equal(loraSignal(6, undefined, LONG_FAST), "Good");
+  assert.equal(loraSignal(-10, -80, Config.Config_LoRaConfig_ModemPreset.SHORT_FAST), "Fair");
+  assert.equal(loraSignal(undefined, undefined, LONG_FAST), null);
+});
+
+test("device role in words", () => {
+  const R = Config.Config_DeviceConfig_Role;
+  assert.equal(deviceRoleText(R.CLIENT), "Client");
+  assert.equal(deviceRoleText(R.ROUTER_LATE), "Router Late");
+  assert.equal(deviceRoleText(undefined), undefined);
+});
+
+test("last heard as a date and time", () => {
+  const at = (h: number, m: number) => Math.floor(new Date(2026, 11, 8, h, m).getTime() / 1000);
+  assert.equal(formatHeard(at(0, 4)), "08/12/2026, 12:04 AM");
+  assert.equal(formatHeard(at(15, 30)), "08/12/2026, 3:30 PM");
+});
+
+test("find a node by name, short name or ID, in any letter case", () => {
+  const list = [
+    { nodeNum: 1, nodeId: "!a35aa0ac", longName: "Meshtastic a0ac", shortName: "a0ac" },
+    { nodeNum: 2, nodeId: "!a35af074", longName: "Ali", shortName: "ALI" },
+  ];
+  const ids = (q: string) => findNodes(list, q).map((n) => n.nodeNum);
+  assert.deepEqual(ids("  "), [1, 2]);
+  assert.deepEqual(ids("MESH"), [1]);
+  assert.deepEqual(ids("ali "), [2]);
+  assert.deepEqual(ids("f074"), [2]);
+  assert.deepEqual(ids("zz"), []);
 });

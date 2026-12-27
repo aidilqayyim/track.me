@@ -6,7 +6,7 @@ import { Text } from "@/components/ui/Text";
 import { colors } from "@/components/ui/theme";
 
 // Calm, readable with white text, and never the danger red (red means SOS).
-const PALETTE = ["#1d4ed8", "#14713a", "#8a5a06", "#7c3aed", "#0e7490", "#9d174d", "#4d7c0f", "#5b4636"];
+const PALETTE = ["#2563eb", "#14713a", "#8a5a06", "#7c3aed", "#0e7490", "#9d174d", "#4d7c0f", "#5b4636"];
 
 export function avatarColor(nodeId: string): string {
   let h = 0;
@@ -32,7 +32,8 @@ export function Avatar({ nodeId, shortName, everyone, online, size = 48 }: Props
         {everyone ? (
           <Icon name="users" size={size * 0.5} color={colors.info} />
         ) : (
-          <Text className="font-bold text-white" style={{ fontSize: size * (label.length > 2 ? 0.26 : 0.34) }}>
+          // Always fits its circle: the full name is written beside it.
+          <Text allowFontScaling={false} className="font-bold text-white" style={{ fontSize: size * (label.length > 2 ? 0.26 : 0.34) }}>
             {label}
           </Text>
         )}

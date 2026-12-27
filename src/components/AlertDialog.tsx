@@ -1,7 +1,9 @@
 // Signal-loss alert over every tab, with the siren playing while it's open (base phone).
 import { useEffect, useRef } from "react";
-import { Animated, Easing, Modal, View } from "react-native";
+import { Animated, ScrollView, View } from "react-native";
+import { FadeModal } from "@/components/ui/FadeModal";
 import { Icon } from "@/components/ui/Icon";
+import { EASE } from "@/components/ui/motion";
 import { PressableScale } from "@/components/ui/PressableScale";
 import { Text } from "@/components/ui/Text";
 import { colors } from "@/components/ui/theme";
@@ -18,7 +20,7 @@ export function Pulse() {
   const t = useRef(new Animated.Value(0)).current;
   useEffect(() => {
     const loop = Animated.loop(
-      Animated.timing(t, { toValue: 1, duration: 1400, easing: Easing.out(Easing.quad), useNativeDriver: true }),
+      Animated.timing(t, { toValue: 1, duration: 1400, easing: EASE, useNativeDriver: true }),
     );
     loop.start();
     return () => loop.stop();
@@ -62,13 +64,13 @@ export function AlertDialog() {
   const now = nowSec * 1000;
 
   return (
-    <Modal visible={visible} transparent animationType="fade" statusBarTranslucent onRequestClose={dismiss}>
-      <View className="flex-1 items-center justify-center bg-black/60 px-5">
-        <View className="w-full max-w-[420px] overflow-hidden rounded-3xl bg-card">
+    <FadeModal visible={visible} onRequestClose={dismiss}>
+      <View className="flex-1 items-center justify-center bg-black/60 px-5 py-12">
+        <View className="w-full shrink max-w-[420px] overflow-hidden rounded-3xl bg-card">
           <View className="flex-row items-center gap-4 bg-danger px-5 py-4">
             <Pulse />
             <View className="flex-1">
-              <Text className="text-2xl font-extrabold text-white">Signal lost</Text>
+              <Text className="text-[21px] font-extrabold text-white">Signal lost</Text>
               {dialog.length > 1 && <Text className="text-sm text-white/85">{dialog.length} hikers</Text>}
             </View>
             <PressableScale
@@ -82,7 +84,8 @@ export function AlertDialog() {
             </PressableScale>
           </View>
 
-          <View className="gap-3 p-5">
+          {/* Only this part scrolls, so the button below is always on screen: several hikers at once, or large text. */}
+          <ScrollView style={{ flexGrow: 0, flexShrink: 1 }} contentContainerClassName="gap-3 px-5 pt-5">
             {dialog.map((a, i) => {
               const node = nodes.find((n) => n.nodeId === a.nodeId);
               const name = a.preview ? "Hiker A" : node?.longName || node?.shortName || a.nodeId;
@@ -93,7 +96,7 @@ export function AlertDialog() {
               const lon = a.preview ? 101.7072 : node?.lon;
               return (
                 <View key={a.nodeId} className={`gap-3 ${i > 0 ? "border-t border-line pt-3" : ""}`}>
-                  <Text className="text-xl font-extrabold text-ink" numberOfLines={1}>
+                  <Text className="text-xl font-extrabold text-ink">
                     {name}
                   </Text>
                   <View className="flex-row gap-3">
@@ -118,7 +121,8 @@ export function AlertDialog() {
                 </View>
               );
             })}
-
+          </ScrollView>
+          <View className="px-5 pb-5 pt-3">
             <PressableScale
               accessibilityRole="button"
               accessibilityLabel="Dismiss"
@@ -130,6 +134,6 @@ export function AlertDialog() {
           </View>
         </View>
       </View>
-    </Modal>
+    </FadeModal>
   );
 }

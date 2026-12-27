@@ -1,5 +1,7 @@
 // Floating glass tab bar: a rounded bar with a curved dip in its top edge, where the Map tab sits
-// as a raised blue circle (user, 2026-12-20, after a reference picture; the app's own colours).
+// as a raised circle (user, 2026-12-20, after a reference picture; the app's own colours; kept by the
+// user on 2026-12-27 after trying other bars). See-through glass on every page. The circle is solid
+// blue on the map, and glass with a blue icon on the other pages.
 // The other tabs are icons only; a short blue line above the icon marks the active one.
 // It sits next to the tabs (not inside them), because the glass must not be part of what it blurs.
 import MaskedViewClass from "@react-native-masked-view/masked-view";
@@ -9,38 +11,28 @@ import {
   useEffect,
   useRef,
   useState,
-  type ComponentRef,
   type ComponentType,
   type ReactElement,
-  type RefObject,
 } from "react";
-import { AccessibilityInfo, Animated, Keyboard, Pressable, StyleSheet, View, type ViewProps } from "react-native";
-import Svg, { Defs, FeGaussianBlur, Filter, G, LinearGradient, Path, Stop } from "react-native-svg";
-import { Icon, type IconName } from "@/components/ui/Icon";
-import { TAB_BAR_HEIGHT, useTabBarBottom } from "@/components/ui/layout";
+import { Animated, Keyboard, Pressable, StyleSheet, View, type ViewProps } from "react-native";
+import Svg, { Circle, Defs, FeGaussianBlur, Filter, G, LinearGradient, Path, Stop } from "react-native-svg";
+import { Fade } from "@/components/ui/Fade";
+import { CircleFace, GLASS_MAP, GLASS_PAGE, type BlurTarget } from "@/components/ui/Glass";
+import { Icon } from "@/components/ui/Icon";
+import { TAB_BAR_HEIGHT, TAB_BAR_MARGIN, useTabBarBottom } from "@/components/ui/layout";
+import { EASE, MOVE_MS } from "@/components/ui/motion";
 import { PressableScale } from "@/components/ui/PressableScale";
-import { Text } from "@/components/ui/Text";
 import { colors } from "@/components/ui/theme";
+import { useReduceMotion } from "@/components/ui/useReduceMotion";
 import { CIRCLE, barPath } from "@/components/tabBarShape";
 import { useChat } from "@/context/ChatContext";
+import { TABS, activeTab, barVisible, lineMove } from "@/lib/nav/tabs";
 
 // The package's class typings don't match this React's; same component, typed by hand.
 const MaskedView = MaskedViewClass as unknown as ComponentType<ViewProps & { maskElement: ReactElement }>;
 
-const MAP_INDEX = 2;
+const MAP_INDEX = TABS.findIndex((t) => t.path === "/");
 const LINE_WIDTH = 18;
-
-// The sliding highlight is off in development builds (user, 2026-12-16: tab changes felt slow there)
-// and on in release builds. `__DEV__` is false in a release build, so it comes back by itself.
-const ANIMATE_TABS = !__DEV__;
-
-export const TABS: { href: Href; path: string; label: string; icon: IconName }[] = [
-  { href: "/messages" as Href, path: "/messages", label: "Chat", icon: "chat" },
-  { href: "/nodes", path: "/nodes", label: "Nodes", icon: "nodes" },
-  { href: "/", path: "/", label: "Map", icon: "map" },
-  { href: "/pairing", path: "/pairing", label: "Connect", icon: "connect" },
-  { href: "/settings", path: "/settings", label: "Settings", icon: "settings" },
-];
 
 function useKeyboardVisible() {
   const [visible, setVisible] = useState(false);
@@ -55,23 +47,24 @@ function useKeyboardVisible() {
   return visible;
 }
 
-type Props = { blurTarget: RefObject<ComponentRef<typeof View> | null> };
+type Props = { blurTarget: BlurTarget };
 
 export function TabBar({ blurTarget }: Props) {
   const pathname = usePathname();
-  const index = Math.max(
-    0,
-    TABS.findIndex((t) => t.path === pathname),
-  );
+  const active = activeTab(pathname);
+  const index = TABS.findIndex((t) => t.path === active);
   const bottom = useTabBarBottom();
   const keyboardVisible = useKeyboardVisible();
   const { unreadTotal } = useChat();
   const [width, setWidth] = useState(0);
-  const [reduceMotion, setReduceMotion] = useState(false);
+  const reduceMotion = useReduceMotion();
   // The tab the line heads for: the pressed one straight away, then wherever navigation lands.
   const [target, setTarget] = useState(index);
   useEffect(() => setTarget(index), [index]);
+  // Where the line is, and how visible it is (the blue icon under it goes with it).
   const position = useRef(new Animated.Value(index)).current;
+  const lineOpacity = useRef(new Animated.Value(index === MAP_INDEX ? 0 : 1)).current;
+  const lineAt = useRef(index);
   // The glass links to what it blurs only when it first appears, so wait one frame until the
   // screens behind it exist.
   const [glassReady, setGlassReady] = useState(false);
@@ -80,40 +73,37 @@ export function TabBar({ blurTarget }: Props) {
     return () => cancelAnimationFrame(id);
   }, []);
 
+  // Slide the line to the target tab, or fade it in or out there (lineMove).
   useEffect(() => {
-    void AccessibilityInfo.isReduceMotionEnabled().then(setReduceMotion);
-    const sub = AccessibilityInfo.addEventListener("reduceMotionChanged", setReduceMotion);
-    return () => sub.remove();
-  }, []);
-
-  // Slide the line (and with it the blue icon) to the target tab, with a light spring.
-  useEffect(() => {
-    if (!ANIMATE_TABS || reduceMotion) {
+    const move = lineMove(TABS[lineAt.current].path, TABS[target].path);
+    lineAt.current = target;
+    if (move === "none") return;
+    const to = (value: Animated.Value, toValue: number) => {
+      if (reduceMotion) value.setValue(toValue);
+      else Animated.timing(value, { toValue, duration: MOVE_MS, easing: EASE, useNativeDriver: true }).start();
+    };
+    if (move === "fade-out") return to(lineOpacity, 0);
+    if (move === "fade-in") {
+      lineOpacity.setValue(0);
       position.setValue(target);
-      return;
-    }
-    Animated.spring(position, { toValue: target, useNativeDriver: true, speed: 14, bounciness: 6 }).start();
-  }, [target, position, reduceMotion]);
-
-  // Hidden while typing, so it never floats above the keyboard, and in a chat thread, whose text
-  // box sits at the bottom instead.
-  if (keyboardVisible || pathname.startsWith("/messages/")) return null;
+    } else to(position, target);
+    to(lineOpacity, 1);
+  }, [target, position, lineOpacity, reduceMotion]);
 
   const slot = width / TABS.length;
   const path = width > 0 ? barPath(width, TAB_BAR_HEIGHT) : "";
-  // Over the map: a lighter blur, so the map reads through like glass. Over the cream screens: a
-  // stronger frost.
-  const onMap = TABS[index]?.path === "/";
-  const glass = onMap ? GLASS_MAP : GLASS_PAGE;
+  // Over the map: a lighter blur, so the map reads through like glass.
+  const glass = active === "/" ? GLASS_MAP : GLASS_PAGE;
   const go = (i: number) => {
-    if (i === index) return;
+    // The pressed tab, not the open page: a page change can still be on its way.
+    if (i === target) return;
     setTarget(i);
-    router.navigate(TABS[i].href);
+    router.navigate(TABS[i].path as Href);
   };
   const map = TABS[MAP_INDEX];
 
   return (
-    <View pointerEvents="box-none" style={[styles.wrapper, { bottom }]}>
+    <Fade visible={barVisible(pathname, keyboardVisible)} style={[styles.wrapper, { bottom }]}>
       <View onLayout={(e) => setWidth(e.nativeEvent.layout.width)} style={styles.bar}>
         {width > 0 && (
           <>
@@ -145,11 +135,7 @@ export function TabBar({ blurTarget }: Props) {
               style={[
                 styles.line,
                 {
-                  opacity: position.interpolate({
-                    inputRange: TABS.map((_, i) => i),
-                    outputRange: TABS.map((_, i) => (i === MAP_INDEX ? 0 : 1)),
-                    extrapolate: "clamp",
-                  }),
+                  opacity: lineOpacity,
                   transform: [
                     {
                       translateX: position.interpolate({
@@ -167,19 +153,20 @@ export function TabBar({ blurTarget }: Props) {
         {TABS.map((tab, i) => {
           // The Map slot stays empty: its circle sits above the dip.
           if (i === MAP_INDEX) return <View key={tab.path} style={styles.flex} pointerEvents="none" />;
-          const active = i === index;
+          const selected = i === index;
           // The blue copy fades in as the line arrives above this tab, and out as it leaves.
-          const blue = position.interpolate({
+          const near = position.interpolate({
             inputRange: [i - 1, i, i + 1],
             outputRange: [0, 1, 0],
             extrapolate: "clamp",
           });
+          const blue = Animated.multiply(lineOpacity, near);
           return (
             <PressableScale
               key={tab.path}
               accessibilityRole="tab"
               accessibilityLabel={tab.label}
-              accessibilityState={{ selected: active }}
+              accessibilityState={{ selected }}
               pressedScale={0.88}
               onPress={() => go(i)}
               containerClassName="flex-1"
@@ -205,23 +192,36 @@ export function TabBar({ blurTarget }: Props) {
         // Positioned by a wrapper: PressableScale puts `style` on its inner view, which would move
         // the circle but leave its touch area at the bar's top-left corner, over Chat.
         <View style={[styles.circleSlot, { left: width / 2 - CIRCLE.r }]}>
-          <MapButton label={map.label} selected={index === MAP_INDEX} onPress={() => go(MAP_INDEX)} />
+          <MapButton
+            label={map.label}
+            selected={index === MAP_INDEX}
+            solid={target === MAP_INDEX}
+            blurTarget={glassReady ? blurTarget : null}
+            onPress={() => go(MAP_INDEX)}
+          />
         </View>
       )}
-    </View>
+    </Fade>
   );
 }
 
-/** The Map circle. Held down, the circle stays put and only darkens, while the icon shrinks and
- * springs back like the other tab icons (user, 2026-12-20). */
-function MapButton({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) {
-  const scale = useRef(new Animated.Value(1)).current;
-  // Pressed state kept here: NativeWind's Pressable drops a style given as a function.
-  const [pressed, setPressed] = useState(false);
-  const press = (down: boolean) => {
-    setPressed(down);
-    Animated.spring(scale, { toValue: down ? 0.88 : 1, useNativeDriver: true, speed: 40, bounciness: down ? 0 : 8 }).start();
-  };
+type MapButtonProps = {
+  label: string;
+  selected: boolean;
+  /** Solid blue on the map; see-through glass on the other pages. */
+  solid: boolean;
+  /** null until the screens behind the glass exist. */
+  blurTarget: BlurTarget | null;
+  onPress: () => void;
+};
+
+/** The Map circle. Held down, the circle stays put (and darkens while it is solid), while the icon
+ * shrinks and grows back like the other tab icons (user, 2026-12-20). */
+function MapButton({ label, selected, solid, blurTarget, onPress }: MapButtonProps) {
+  const held = useRef(new Animated.Value(0)).current;
+  const press = (down: boolean) =>
+    Animated.timing(held, { toValue: down ? 1 : 0, duration: down ? 100 : 180, easing: EASE, useNativeDriver: true }).start();
+  const scale = held.interpolate({ inputRange: [0, 1], outputRange: [1, 0.88] });
   return (
     <Pressable
       accessibilityRole="tab"
@@ -231,30 +231,48 @@ function MapButton({ label, selected, onPress }: { label: string; selected: bool
       onPressIn={() => press(true)}
       onPressOut={() => press(false)}
     >
-      <View style={[styles.circle, pressed && { backgroundColor: INFO_PRESSED }]}>
-        <Animated.View style={{ transform: [{ scale }] }}>
-          <Icon name="map" size={28} color="#ffffff" />
+      <View style={styles.circle}>
+        <Fade visible={!solid} style={StyleSheet.absoluteFill}>
+          <CircleShadow />
+        </Fade>
+        <View pointerEvents="none" style={styles.circleGlass}>
+          {blurTarget && (
+            <BlurView
+              blurTarget={blurTarget}
+              blurMethod="dimezisBlurViewSdk31Plus"
+              intensity={GLASS_PAGE.intensity}
+              blurReductionFactor={GLASS_PAGE.reduction}
+              tint="default"
+              style={StyleSheet.absoluteFill}
+            />
+          )}
+        </View>
+        <Fade visible={!solid} style={StyleSheet.absoluteFill}>
+          <CircleFace r={CIRCLE.r} sheen={GLASS_PAGE.sheen} />
+        </Fade>
+        <Fade visible={solid} style={StyleSheet.absoluteFill}>
+          <View style={styles.circleSolid} />
+          <Animated.View style={[StyleSheet.absoluteFill, styles.held, { opacity: held }]} />
+        </Fade>
+        <Animated.View style={{ width: MAP_ICON, height: MAP_ICON, transform: [{ scale }] }}>
+          <Fade visible={solid} style={StyleSheet.absoluteFill}>
+            <Icon name="map" size={MAP_ICON} color="#ffffff" />
+          </Fade>
+          <Fade visible={!solid} style={StyleSheet.absoluteFill}>
+            <Icon name="map" size={MAP_ICON} color={colors.info} />
+          </Fade>
         </Animated.View>
       </View>
     </Pressable>
   );
 }
 
-// The Map circle's blue while held: a shade darker than `info`.
-const INFO_PRESSED = "#1e3a8a";
+const MAP_ICON = 28;
+// The solid Map circle's blue while held: a shade darker than `info`.
+const INFO_PRESSED = "#1d4ed8";
 
-// On Android the tint's white veil is 0.44 × intensity % (rounded down to whole alpha steps), and
-// the blur radius is intensity / reduction. An intensity of 0.5 gives no veil at all, and a small
-// reduction still gives the blur wanted. (User, 2026-12-16: no veil, blur 2 px on the map, 5 px elsewhere.)
-// No grain: expo-blur is patched to set up the blur without the library's noise texture
-// (patches/expo-blur+*.patch, user 2026-12-20).
-// (User, 2026-12-20: less blur: 1 px on the map, 3 px elsewhere.)
-const GLASS_MAP = { intensity: 0.5, reduction: 0.5, sheen: 0.35 }; // blur 1 px, no veil
-const GLASS_PAGE = { intensity: 0.5, reduction: 0.5 / 3, sheen: 0.25 }; // blur 3 px, no veil
-
-// The shadow and the edge lines are drawn a little outside the bar, so they aren't cut off.
+// The shadow is drawn a little outside the bar, so it isn't cut off.
 const SHADOW_PAD = 28;
-const EDGE_PAD = 2;
 
 /** A soft shadow that follows the dip (a plain view's shadow would stay rectangular). */
 function BarShadow({ width, path }: { width: number; path: string }) {
@@ -277,16 +295,11 @@ function BarShadow({ width, path }: { width: number; path: string }) {
   );
 }
 
-/** Light on the glass (bright at the top, clear in the middle, a faint glow at the bottom), a
- * bright rim and a faint dark edge, all following the dip. */
+/** Light on the glass (bright at the top, clear in the middle, a faint glow at the bottom),
+ * following the dip. No outline (user, 2026-12-28). */
 function GlassFace({ width, path, sheen }: { width: number; path: string; sheen: number }) {
   return (
-    <Svg
-      pointerEvents="none"
-      width={width + EDGE_PAD * 2}
-      height={TAB_BAR_HEIGHT + EDGE_PAD * 2}
-      style={{ position: "absolute", left: -EDGE_PAD, top: -EDGE_PAD }}
-    >
+    <Svg pointerEvents="none" width={width} height={TAB_BAR_HEIGHT} style={{ position: "absolute", left: 0, top: 0 }}>
       <Defs>
         <LinearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">
           <Stop offset="0" stopColor="#ffffff" stopOpacity={sheen} />
@@ -294,11 +307,22 @@ function GlassFace({ width, path, sheen }: { width: number; path: string; sheen:
           <Stop offset="1" stopColor="#ffffff" stopOpacity={sheen * 0.35} />
         </LinearGradient>
       </Defs>
-      <G transform={`translate(${EDGE_PAD} ${EDGE_PAD})`}>
-        <Path d={path} fill="url(#sheen)" />
-        <Path d={path} fill="none" stroke="rgba(43,33,24,0.10)" strokeWidth={1.6} />
-        <Path d={path} fill="none" stroke="rgba(255,255,255,0.7)" strokeWidth={0.9} />
-      </G>
+      <Path d={path} fill="url(#sheen)" />
+    </Svg>
+  );
+}
+
+/** The glass circle's soft shadow, like the bar's. */
+function CircleShadow() {
+  const c = CIRCLE.r + SHADOW_PAD;
+  return (
+    <Svg width={c * 2} height={c * 2} style={{ position: "absolute", left: -SHADOW_PAD, top: -SHADOW_PAD }}>
+      <Defs>
+        <Filter id="circleShadow" x="-50%" y="-50%" width="200%" height="200%">
+          <FeGaussianBlur stdDeviation={6} />
+        </Filter>
+      </Defs>
+      <Circle cx={c} cy={c + 6} r={CIRCLE.r} fill="#000" fillOpacity={0.16} filter="url(#circleShadow)" />
     </Svg>
   );
 }
@@ -307,21 +331,17 @@ const styles = StyleSheet.create({
   flex: { flex: 1 },
   center: { alignItems: "center", justifyContent: "center" },
   unread: { position: "absolute", top: 18, left: "58%" },
-  wrapper: { position: "absolute", left: 16, right: 16, zIndex: 50, elevation: 50 },
+  wrapper: { position: "absolute", left: TAB_BAR_MARGIN, right: TAB_BAR_MARGIN, zIndex: 50 },
   bar: { height: TAB_BAR_HEIGHT, flexDirection: "row" },
   line: { position: "absolute", top: 7, left: 0, width: LINE_WIDTH, height: 3, borderRadius: 2, backgroundColor: colors.info },
+  held: { borderRadius: CIRCLE.r, backgroundColor: INFO_PRESSED },
   circleSlot: { position: "absolute", top: CIRCLE.cy - CIRCLE.r },
-  circle: {
-    width: CIRCLE.r * 2,
-    height: CIRCLE.r * 2,
+  circle: { width: CIRCLE.r * 2, height: CIRCLE.r * 2, alignItems: "center", justifyContent: "center" },
+  circleGlass: { ...StyleSheet.absoluteFill, borderRadius: CIRCLE.r, overflow: "hidden" },
+  circleSolid: {
+    flex: 1,
     borderRadius: CIRCLE.r,
-    alignItems: "center",
-    justifyContent: "center",
     backgroundColor: colors.info,
-    shadowColor: colors.info,
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.35,
-    shadowRadius: 10,
-    elevation: 10,
+    boxShadow: "0px 6px 10px rgba(59, 130, 246, 0.35)",
   },
 });

@@ -1,7 +1,8 @@
-// A Pressable that shrinks a little while held and springs back on release.
+// A Pressable that shrinks a little while held and grows back on release, easing in and out.
 // Layout classes for the touch area go in `containerClassName`; the look goes in `className`.
 import { useRef, type ReactNode } from "react";
 import { Animated, Pressable, View, type PressableProps, type StyleProp, type ViewStyle } from "react-native";
+import { EASE } from "./motion";
 
 type Props = Omit<PressableProps, "children" | "style"> & {
   children: ReactNode;
@@ -25,7 +26,7 @@ export function PressableScale({
 }: Props) {
   const scale = useRef(new Animated.Value(1)).current;
   const to = (value: number) =>
-    Animated.spring(scale, { toValue: value, useNativeDriver: true, speed: 40, bounciness: value === 1 ? 8 : 0 }).start();
+    Animated.timing(scale, { toValue: value, duration: value === 1 ? 180 : 100, easing: EASE, useNativeDriver: true }).start();
 
   return (
     <Pressable

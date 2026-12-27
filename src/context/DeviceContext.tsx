@@ -33,6 +33,10 @@ type DeviceContextValue = {
   error: string | null;
   info: DeviceInfo;
   pairing: SavedPairing | null;
+  /** The connected device's Bluetooth name. */
+  connectionName: string | null;
+  /** The Bluetooth signal now, or null when there is no reading. */
+  readSignal(): Promise<number | null>;
   connect(deviceId: string): Promise<void>;
   savePairingSettings(role: Role, thresholdMinutes: number): Promise<void>;
   /** Base: changes the signal-loss alert time (Settings). Keeps the pairing time, so the trip goes on. */
@@ -49,7 +53,7 @@ const DeviceContext = createContext<DeviceContextValue | null>(null);
 
 const CONFIG_TIMEOUT_MS = 20000;
 // After a settings commit the Heltec reboots within a few seconds. Keep reconnecting to it
-// for this long even before a pairing is saved (a hiker writes the channel before Save).
+// for this long even if no pairing is saved.
 const REBOOT_WINDOW_MS = 30000;
 const REBOOT_WAIT_MS = 10000;
 export const BLE_PERMISSION_TEXT = "Bluetooth permission is needed to find your device";
@@ -66,6 +70,7 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<DeviceInfo>({});
   const [pairing, setPairing] = useState<SavedPairing | null>(null);
+  const [connectionName, setConnectionName] = useState<string | null>(null);
 
   const linkRef = useRef<MeshtasticLink | null>(null);
   const infoRef = useRef<DeviceInfo>({});
@@ -111,9 +116,11 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
       const old = linkRef.current;
       linkRef.current = null;
       if (old) await old.disconnect();
+      if (deviceIdRef.current !== deviceId) setConnectionName(null);
       deviceIdRef.current = deviceId;
       setError(null);
-      setStatus("connecting");
+      // A retry stays "reconnecting", so the bar keeps saying the link is lost.
+      setStatus(attemptRef.current > 0 ? "reconnecting" : "connecting");
       setInfoBoth({});
       try {
         const link = await MeshtasticLink.connect(deviceId, {
@@ -139,6 +146,7 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
           return;
         }
         linkRef.current = link;
+        if (link.name) setConnectionName(link.name);
         setStatus("syncing");
         let done!: () => void;
         const complete = new Promise<void>((resolve) => (done = resolve));
@@ -230,16 +238,20 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
     genRef.current++;
     clearRetry();
     expectRebootUntil.current = 0;
+    attemptRef.current = 0;
     await clearPairing();
-    pairingRef.current = null;
-    setPairing(null);
     const link = linkRef.current;
     linkRef.current = null;
     deviceIdRef.current = null;
-    if (link) await link.disconnect();
+    pairingRef.current = null;
+    // All at once, before the slow disconnect: a device that is connected but not saved would open
+    // the "Please choose a role" box.
+    setPairing(null);
     setInfoBoth({});
+    setConnectionName(null);
     setError(null);
     setStatus("idle");
+    if (link) await link.disconnect();
   }, []);
 
   const writeChannel = useCallback(
@@ -279,6 +291,14 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
     await link.sendToRadio(bytes);
   }, []);
 
+  const readSignal = useCallback(async () => {
+    try {
+      return (await linkRef.current?.readRssi()) ?? null;
+    } catch {
+      return null; // The link just dropped.
+    }
+  }, []);
+
   const subscribe = useCallback((fn: (msg: Mesh.FromRadio) => void) => {
     listeners.current.add(fn);
     return () => {
@@ -287,8 +307,8 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo(
-    () => ({ status, error, info, pairing, connect, savePairingSettings, setThresholdMinutes, forget, writeChannel, sendToMesh, subscribe }),
-    [status, error, info, pairing, connect, savePairingSettings, setThresholdMinutes, forget, writeChannel, sendToMesh, subscribe],
+    () => ({ status, error, info, pairing, connectionName, readSignal, connect, savePairingSettings, setThresholdMinutes, forget, writeChannel, sendToMesh, subscribe }),
+    [status, error, info, pairing, connectionName, readSignal, connect, savePairingSettings, setThresholdMinutes, forget, writeChannel, sendToMesh, subscribe],
   );
   return <DeviceContext.Provider value={value}>{children}</DeviceContext.Provider>;
 }

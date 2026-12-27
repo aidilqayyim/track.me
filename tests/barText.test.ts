@@ -3,8 +3,11 @@ import assert from "node:assert/strict";
 import { connectionBarText } from "../src/lib/barText.ts";
 
 test("the device bar shows the connection state, as before", () => {
-  assert.deepEqual(connectionBarText("connecting", undefined, false), { text: "Connecting…", tone: "warn" });
-  assert.deepEqual(connectionBarText("syncing", undefined, false), { text: "Syncing device…", tone: "warn" });
+  // The Connect page shows these steps itself (user, 2026-12-28).
+  assert.equal(connectionBarText("connecting", undefined, false), null);
+  assert.equal(connectionBarText("connecting", undefined, true), null);
+  assert.equal(connectionBarText("syncing", undefined, false), null);
+  assert.equal(connectionBarText("syncing", undefined, true), null);
   assert.deepEqual(connectionBarText("reconnecting", undefined, false), { text: "Reconnecting…", tone: "warn" });
   assert.deepEqual(connectionBarText("error", "Device not found", false), { text: "Device not found", tone: "danger" });
   assert.deepEqual(connectionBarText("error", undefined, false), { text: "Device error", tone: "danger" });

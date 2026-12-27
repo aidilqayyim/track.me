@@ -38,9 +38,25 @@ test("a message from B and a reply to B are one conversation, newest first", () 
   const c = buildConversations(rows, OWN, {});
   assert.deepEqual(
     c.map((x) => x.key),
-    ["everyone", "!0000000b", "!0000000c"],
+    ["!0000000b", "!0000000c", "everyone"],
   );
-  assert.equal(c[1].last?.sender_node_id, OWN);
+  assert.equal(c[0].last?.sender_node_id, OWN);
+});
+
+test("Everyone moves to the top when its message is the newest", () => {
+  const rows = [
+    row({ to_node_id: OWN, channel_index: null, sent_at: "2026-12-19T02:00:00.000Z" }),
+    row({ sent_at: "2026-12-19T02:05:00.000Z" }),
+  ];
+  assert.deepEqual(buildConversations(rows, OWN, {}).map((x) => x.key), ["everyone", "!0000000b"]);
+});
+
+test("Everyone sits below a person with a newer message", () => {
+  const rows = [
+    row({ sent_at: "2026-12-19T02:00:00.000Z" }),
+    row({ to_node_id: OWN, channel_index: null, sent_at: "2026-12-19T02:05:00.000Z" }),
+  ];
+  assert.deepEqual(buildConversations(rows, OWN, {}).map((x) => x.key), ["!0000000b", "everyone"]);
 });
 
 test("unread counts only incoming rows after the last read time", () => {

@@ -3,11 +3,11 @@
 import { router, useFocusEffect, useLocalSearchParams, type Href } from "expo-router";
 import { useCallback, useMemo } from "react";
 import { Alert, FlatList, KeyboardAvoidingView, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Avatar } from "@/components/chat/Avatar";
 import { Bubble, DayPill, SosLineRow } from "@/components/chat/Bubble";
 import { Composer } from "@/components/chat/Composer";
 import { Icon } from "@/components/ui/Icon";
+import { TITLE_STRIP, useTabBarBottom } from "@/components/ui/layout";
 import { PressableScale } from "@/components/ui/PressableScale";
 import { Text } from "@/components/ui/Text";
 import { colors } from "@/components/ui/theme";
@@ -15,6 +15,7 @@ import { useAlerts } from "@/context/AlertsContext";
 import { useChat } from "@/context/ChatContext";
 import { useDevice } from "@/context/DeviceContext";
 import { useNodes } from "@/context/NodesContext";
+import { useTopBarsHeight, useTopSpace } from "@/context/TopBarsContext";
 import { EVERYONE, dayLabel } from "@/lib/chat/conversations";
 import { sosLineText, type SosLine } from "@/lib/chat/sosLines";
 import { chatMemberCount, formatAgo, formatClock, nodeStatus } from "@/lib/mesh/nodes";
@@ -36,7 +37,10 @@ export default function ThreadScreen() {
   const { pairing } = useDevice();
   const { nodes, nowSec, thresholdMinutes, myNodeNum } = useNodes();
   const { focusNode } = useAlerts();
-  const insets = useSafeAreaInsets();
+  const top = useTopSpace();
+  const barsHeight = useTopBarsHeight();
+  // Room under the message box: as much as under the navigation bar.
+  const bottom = useTabBarBottom();
   const ownId = pairing?.nodeId;
 
   useFocusEffect(
@@ -113,8 +117,13 @@ export default function ThreadScreen() {
   };
 
   return (
-    <KeyboardAvoidingView behavior="padding" className="flex-1 bg-page">
-      <View className="flex-row items-center gap-3 border-b border-line px-3 pb-3" style={{ paddingTop: insets.top + 8 }}>
+    // The offset: this page starts under the bars, not at the top of the screen.
+    <KeyboardAvoidingView behavior="padding" keyboardVerticalOffset={barsHeight} className="flex-1">
+      {/* As tall as the other pages' title strip. */}
+      <View
+        className="flex-row items-center gap-3 border-b border-line px-3"
+        style={{ marginTop: top, minHeight: TITLE_STRIP }}
+      >
         <PressableScale
           accessibilityRole="button"
           accessibilityLabel="Back"
@@ -122,7 +131,8 @@ export default function ThreadScreen() {
           android_ripple={{ color: colors.line, borderless: true, radius: 22 }}
           pressedScale={0.85}
           hitSlop={8}
-          className="p-2"
+          // The touch area is as tall as the strip; the arrow sits in its middle.
+          className="flex-1 justify-center p-2"
         >
           <Icon name="back" size={24} color={colors.ink} />
         </PressableScale>
@@ -134,15 +144,15 @@ export default function ThreadScreen() {
           online={node ? nodeStatus(node, myNodeNum, nowSec, thresholdMinutes) === "online" : false}
         />
         <View className="flex-1">
-          <Text accessibilityRole="header" className="text-lg font-bold text-ink" numberOfLines={1}>
+          <Text accessibilityRole="header" className="text-lg font-bold text-ink" numberOfLines={2}>
             {title}
           </Text>
-          <Text className="text-xs text-muted">{subtitle}</Text>
+          <Text className="text-xs text-ink">{subtitle}</Text>
         </View>
       </View>
       {items.length === 0 ? (
         <View className="flex-1 justify-center">
-          <Text className="text-center text-muted">No messages yet</Text>
+          <Text className="text-center text-ink">No messages yet</Text>
         </View>
       ) : (
         <FlatList
@@ -155,11 +165,11 @@ export default function ThreadScreen() {
         />
       )}
       {pairing ? (
-        <View style={{ paddingBottom: insets.bottom }}>
+        <View style={{ paddingBottom: bottom }}>
           <Composer quickReplies={quickReplies} waitMs={waitMs} onSend={(t) => void send(key, t)} />
         </View>
       ) : (
-        <Text className="p-4 text-center text-muted">Pair with your device to send messages.</Text>
+        <Text className="p-4 text-center text-ink">Pair with your device to send messages.</Text>
       )}
     </KeyboardAvoidingView>
   );

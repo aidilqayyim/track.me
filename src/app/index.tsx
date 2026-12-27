@@ -5,28 +5,36 @@ import {
   Map,
   Marker,
   type CameraRef,
+  type MapRef,
   type StyleSpecification,
 } from "@maplibre/maplibre-react-native";
+import { BlurTargetView } from "expo-blur";
 import { useFocusEffect } from "expo-router";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ActivityIndicator, Alert, Animated, Easing, ScrollView, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { NodeCallout, STATUS_COLOR, STATUS_LABEL, StatusPill } from "@/components/NodeCallout";
-import { Icon, Logo } from "@/components/ui/Icon";
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from "react";
+import { ActivityIndicator, Alert, Animated, ScrollView, View } from "react-native";
+import { NodeCallout, STATUS_COLOR, StatusPill } from "@/components/NodeCallout";
+import { Fade } from "@/components/ui/Fade";
+import { GlassCard, GlassTarget } from "@/components/ui/Glass";
+import { Icon } from "@/components/ui/Icon";
 import { useTabBarSpace } from "@/components/ui/layout";
 import { MAP_SHADOW, MapControl } from "@/components/ui/MapControl";
+import { EASE } from "@/components/ui/motion";
+import { BusyText, LoadingText } from "@/components/ui/LoadingText";
 import { PressableScale } from "@/components/ui/PressableScale";
 import { Text } from "@/components/ui/Text";
 import { colors } from "@/components/ui/theme";
+import { useMapFade } from "@/components/useMapFade";
+import { useTakeMapPicture } from "@/components/useTakeMapPicture";
 import { useAlerts, type FlagStage } from "@/context/AlertsContext";
 import { useDevice } from "@/context/DeviceContext";
 import { useNodes } from "@/context/NodesContext";
 import { usePositionRequest, type ActiveRequest } from "@/context/PositionRequestContext";
 import { useSos } from "@/context/SosContext";
+import { useTopSpace } from "@/context/TopBarsContext";
 import { liveSuffix, logLine, type LogEntry } from "@/lib/alerts/logText";
 import { silentMinutes, stageOf } from "@/lib/alerts/watch";
 import type { HikerSos } from "@/lib/sos/state";
-import { nodeStatus, type MeshNode, type NodeStatus } from "@/lib/mesh/nodes";
+import { STATUS_LABEL, drawRank, nodeStatus, type MeshNode, type NodeStatus } from "@/lib/mesh/nodes";
 import { MAP_STYLE_URL } from "@/lib/offlineArea";
 
 const UPM_CENTER: [number, number] = [101.715, 3.0];
@@ -65,8 +73,14 @@ export default function MapScreen() {
     },
     [alerted, sosOpen, alerts.watch, alerts.mapPreview],
   );
-  const insets = useSafeAreaInsets();
+  const topSpace = useTopSpace();
   const bottomSpace = useTabBarSpace();
+
+  const mapRef = useRef<MapRef>(null);
+  // What the glass buttons and cards blur: only the map, never themselves.
+  const mapTarget = useRef<ComponentRef<typeof View>>(null);
+  const mapMoved = useTakeMapPicture(mapRef, base.kind === "online");
+  const { opacity, drawn } = useMapFade();
 
   // A blank map retries the real one on the next visit (internet back, or a map just downloaded).
   useFocusEffect(
@@ -93,7 +107,12 @@ export default function MapScreen() {
             type: "Feature",
             id: n.nodeNum,
             geometry: { type: "Point", coordinates: [n.lon!, n.lat!] },
-            properties: { nodeNum: n.nodeNum, color, label: n.shortName ?? "" },
+            properties: {
+              nodeNum: n.nodeNum,
+              color,
+              label: n.shortName ?? "",
+              rank: drawRank(n, stageFor(n.nodeId) !== "ok", myNodeNum),
+            },
           };
         }),
     }),
@@ -188,6 +207,8 @@ export default function MapScreen() {
     if (logOpen) markLogRead();
   }, [logOpen, markLogRead]);
 
+  /** The SOS or "I'm safe" being handed to the device now. */
+  const [sosBusy, setSosBusy] = useState<"sos" | "safe" | null>(null);
   // Hiker: the emergency button asks first, then sends to the base every 30 s until "I'm safe".
   const confirmSos = () =>
     Alert.alert("Send emergency to base?", "Your position goes to the base every 30 seconds until you tap I'm safe.", [
@@ -196,9 +217,13 @@ export default function MapScreen() {
         text: "Send SOS",
         style: "destructive",
         onPress: () => {
-          void sos.sendSos().then((ok) => {
-            if (!ok) showNotice("Can't reach your device. Retrying every 30 s");
-          });
+          setSosBusy("sos");
+          void sos
+            .sendSos()
+            .then((ok) => {
+              if (!ok) showNotice("Can't reach your device. Retrying every 30 s");
+            })
+            .finally(() => setSosBusy(null));
         },
       },
     ]);
@@ -208,9 +233,13 @@ export default function MapScreen() {
       {
         text: "I'm safe",
         onPress: () => {
-          void sos.imSafe().then((ok) => {
-            if (!ok) Alert.alert("Couldn't send", "Connect to your device, then tap I'm safe again.");
-          });
+          setSosBusy("safe");
+          void sos
+            .imSafe()
+            .then((ok) => {
+              if (!ok) Alert.alert("Couldn't send", "Connect to your device, then tap I'm safe again.");
+            })
+            .finally(() => setSosBusy(null));
         },
       },
     ]);
@@ -228,225 +257,232 @@ export default function MapScreen() {
   const topMessage =
     notice ??
     (base.kind === "blank"
-      ? "No offline map saved. Download it on the Connect tab."
+      ? "No offline map saved. Download it on the Settings page."
       : nodes.length === 0
-        ? "No nodes yet. Pair your device on the Connect tab."
+        ? "No nodes yet. Pair your device on the Connect page."
         : null);
 
   return (
-    <View className="flex-1 bg-page">
-      <Map
-        style={{ flex: 1 }}
-        mapStyle={base.style}
-        onDidFailLoadingMap={onMapFailed}
-        // A TextureView, so the frosted tab bar can blur the map behind it.
-        androidView="texture"
-      >
-        <Camera ref={cameraRef} initialViewState={{ center: UPM_CENTER, zoom: 13 }} />
-        <GeoJSONSource
-          id="nodes"
-          data={geojson}
-          hitbox={{ top: 16, right: 16, bottom: 16, left: 16 }}
-          onPress={(e) => {
-            const num = e.nativeEvent.features[0]?.properties?.nodeNum;
-            if (typeof num === "number") {
-              setPanel(null);
-              setSelected(num);
-            }
-          }}
-        >
-          <Layer
-            id="node-dots"
-            type="circle"
-            paint={{
-              "circle-radius": 8,
-              "circle-color": ["get", "color"],
-              "circle-stroke-color": "#ffffff",
-              "circle-stroke-width": 2,
-            }}
-          />
-          {/* Labels need the style's fonts; the blank fallback has none. */}
-          {base.kind !== "blank" && (
-            <Layer
-              id="node-labels"
-              type="symbol"
-              layout={{
-                "text-field": ["get", "label"],
-                "text-font": ["Noto Sans Regular"],
-                "text-size": 12,
-                "text-offset": [0, 1.4],
-                "text-anchor": "top",
+    <GlassTarget.Provider value={mapTarget}>
+      <Animated.View needsOffscreenAlphaCompositing style={{ flex: 1, opacity }}>
+        <BlurTargetView ref={mapTarget} style={{ flex: 1, backgroundColor: colors.page }}>
+          <Map
+            ref={mapRef}
+            style={{ flex: 1 }}
+            mapStyle={base.style}
+            onDidFinishLoadingMap={mapMoved}
+            onDidFinishRenderingFrame={drawn}
+            onDidFinishRenderingFrameFully={drawn}
+            onRegionDidChange={mapMoved}
+            onDidFailLoadingMap={onMapFailed}
+            // A TextureView, so the glass tab bar can blur the map behind it.
+            androidView="texture"
+          >
+            <Camera ref={cameraRef} initialViewState={{ center: UPM_CENTER, zoom: 13 }} />
+            <GeoJSONSource
+              id="nodes"
+              data={geojson}
+              hitbox={{ top: 16, right: 16, bottom: 16, left: 16 }}
+              onPress={(e) => {
+                const num = e.nativeEvent.features[0]?.properties?.nodeNum;
+                if (typeof num === "number") {
+                  setPanel(null);
+                  setSelected(num);
+                }
               }}
-              paint={{ "text-color": colors.ink, "text-halo-color": "#ffffff", "text-halo-width": 1.5 }}
-            />
-          )}
-        </GeoJSONSource>
-        {flagged.map((n) => (
-          <Marker
-            key={n.nodeNum}
-            id={`stage-${n.nodeNum}`}
-            lngLat={[n.lon!, n.lat!]}
-            onPress={() => {
-              setPanel(null);
-              setSelected(n.nodeNum);
-            }}
-          >
-            <StageMark stage={stageFor(n.nodeId) as FlagStage} />
-          </Marker>
-        ))}
-        {sosOnly.map((e) => (
-          <Marker key={`sos-${e.nodeId}`} id={`sos-${e.nodeId}`} lngLat={[e.lon!, e.lat!]}>
-            <StageMark stage="sos" />
-          </Marker>
-        ))}
-        {active && requestedLngLat && (
-          <Marker id="position-request" lngLat={requestedLngLat} anchor="bottom" offset={[0, -14]}>
-            <RequestStatus phase={active.phase} />
-          </Marker>
-        )}
-      </Map>
-
-      {/* Logo, top left. */}
-      <View
-        style={[MAP_SHADOW, { top: insets.top + 12 }]}
-        className="absolute left-5 h-14 w-14 items-center justify-center rounded-full border border-line bg-card"
-      >
-        <Logo />
-      </View>
-
-      {/* Messages at the top, under the logo. */}
-      <View pointerEvents="box-none" style={{ top: insets.top + 80 }} className="absolute left-4 right-4 items-center gap-2">
-        {isHiker && sos.mine && <SosPanel sos={sos.mine} failed={sos.sendFailed} onSafe={confirmSafe} />}
-        {/* Node with no known position: show the request status here instead. */}
-        {active && !requestedLngLat && <RequestStatus phase={active.phase} />}
-        {topMessage && (
-          <Text
-            style={MAP_SHADOW}
-            className="max-w-[384px] rounded-2xl border border-line bg-card/95 px-4 py-3 text-center text-sm text-ink"
-          >
-            {topMessage}
-          </Text>
-        )}
-      </View>
-
-      {/* Round buttons, above the tab bar. Hidden while a card is open. */}
-      {!cardOpen && (
-        <>
-          <View style={{ bottom: bottomSpace }} className="absolute left-4 gap-3">
-            <MapControl icon="list" label="Legend" onPress={() => togglePanel("legend")} />
-            <View>
-              <MapControl icon="bell" label="Log" color={colors.danger} onPress={() => togglePanel("log")} />
-              {alerts.unread > 0 && (
-                <View
-                  pointerEvents="none"
-                  accessibilityLabel={`${alerts.unread} unread`}
-                  className="absolute -right-0.5 -top-0.5 h-4 w-4 rounded-full border-2 border-card bg-danger"
-                />
-              )}
-            </View>
-          </View>
-          <View style={{ bottom: bottomSpace }} className="absolute right-4 gap-3">
-            <MapControl icon="crosshair" label="Centre on me" color="#7c3aed" onPress={centreOnMe} />
-            {isHiker && !sos.mine && (
-              <MapControl icon="warning" label="Emergency" color={colors.danger} onPress={confirmSos} />
-            )}
-          </View>
-        </>
-      )}
-
-      {cardOpen && (
-        <View style={{ bottom: bottomSpace }} className="absolute left-4 right-4">
-          {selectedNode ? (
-            <NodeCallout
-              node={selectedNode}
-              status={statusOf(selectedNode)}
-              nowSec={nowSec}
-              onClose={() => setSelected(null)}
-              request={
-                isBase && selectedNode.nodeNum !== myNodeNum
-                  ? { busy, onPress: () => request(selectedNode.nodeNum) }
-                  : undefined
-              }
-              stopWatching={
-                alerts.enabled &&
-                selectedNode.nodeNum !== myNodeNum &&
-                (selectedNode.nodeId in alerts.watch || alerted.has(selectedNode.nodeId))
-                  ? () => confirmStopWatching(selectedNode)
-                  : undefined
-              }
-            />
-          ) : panel === "legend" ? (
-            <PanelCard title="Legend" onClose={() => setPanel(null)}>
-              <View className="flex-row flex-wrap gap-x-4 gap-y-1 pb-1">
-                {(Object.keys(STATUS_COLOR) as NodeStatus[]).map((st) => (
-                  <View key={st} className="flex-row items-center gap-1.5">
-                    <View style={{ backgroundColor: STATUS_COLOR[st] }} className="h-2.5 w-2.5 rounded-full" />
-                    <Text className="text-xs text-muted">{STATUS_LABEL[st]}</Text>
-                  </View>
-                ))}
-                {alerts.enabled && (
-                  <View className="flex-row items-center gap-1.5">
-                    <View style={{ backgroundColor: colors.danger }} className="h-2.5 w-2.5 rounded-full" />
-                    <Text className="text-xs text-muted">Signal lost / SOS</Text>
-                  </View>
-                )}
-              </View>
-              {nodes.length === 0 ? (
-                <Text className="text-sm text-muted">No nodes heard yet</Text>
-              ) : (
-                <ScrollView style={{ maxHeight: 280 }}>
-                  {nodes.map((n) => {
-                    const st = statusOf(n);
-                    const noFix = n.lat === undefined || n.lon === undefined;
-                    return (
-                      <PressableScale
-                        key={n.nodeNum}
-                        accessibilityRole="button"
-                        onPress={() => pickFromLegend(n)}
-                        pressedScale={0.97}
-                        className="flex-row items-center gap-3 rounded-2xl px-2 py-2.5"
-                      >
-                        <View
-                          style={{ backgroundColor: stageFor(n.nodeId) !== "ok" ? colors.danger : STATUS_COLOR[st] }}
-                          className="h-3 w-3 rounded-full"
-                        />
-                        <View className="flex-1">
-                          <Text className="font-semibold text-ink" numberOfLines={1}>
-                            {n.longName || n.nodeId}
-                          </Text>
-                          <Text className="text-xs text-muted">{noFix ? "No GPS position yet" : n.nodeId}</Text>
-                        </View>
-                        <StatusPill status={st} />
-                      </PressableScale>
-                    );
-                  })}
-                </ScrollView>
-              )}
-            </PanelCard>
-          ) : (
-            <PanelCard title="Log" onClose={() => setPanel(null)}>
-              <LogList
-                entries={alerts.log}
-                nodes={nodes}
-                // Past the threshold no more lines are added, so the alert line counts on.
-                live={(e) => {
-                  if (e.kind === "sos") return sosOpen.has(e.nodeId) ? " · still sending" : "";
-                  const w = alerts.watch[e.nodeId];
-                  if (e.kind !== "raised" || !w || w.alertRaisedMs === undefined) return "";
-                  const m = silentMinutes(w, nowSec * 1000);
-                  return m > e.threshold ? liveSuffix(m, e.threshold) : "";
-                }}
-                onPick={(nodeId) => {
-                  const n = nodes.find((x) => x.nodeId === nodeId);
-                  if (n) pickFromLegend(n);
-                  else showNotice(`${nodeId} has no GPS position yet`);
+            >
+              <Layer
+                id="node-dots"
+                type="circle"
+                // At one place: a hiker in trouble on top, then you, then the others.
+                layout={{ "circle-sort-key": ["get", "rank"] }}
+                paint={{
+                  "circle-radius": 8,
+                  "circle-color": ["get", "color"],
+                  "circle-stroke-color": "#ffffff",
+                  "circle-stroke-width": 2,
                 }}
               />
-            </PanelCard>
+              {/* Labels need the style's fonts; the blank fallback has none. */}
+              {base.kind !== "blank" && (
+                <Layer
+                  id="node-labels"
+                  type="symbol"
+                  layout={{
+                    "text-field": ["get", "label"],
+                    "text-font": ["Noto Sans Regular"],
+                    "text-size": 12,
+                    // Under the dot, or at another side when a name is there already.
+                    "text-variable-anchor": ["top", "bottom", "left", "right"],
+                    "text-radial-offset": 1.2,
+                    "symbol-sort-key": ["-", 0, ["get", "rank"]],
+                  }}
+                  paint={{ "text-color": colors.ink, "text-halo-color": "#ffffff", "text-halo-width": 1.5 }}
+                />
+              )}
+            </GeoJSONSource>
+            {flagged.map((n) => (
+              <Marker
+                key={n.nodeNum}
+                id={`stage-${n.nodeNum}`}
+                lngLat={[n.lon!, n.lat!]}
+                onPress={() => {
+                  setPanel(null);
+                  setSelected(n.nodeNum);
+                }}
+              >
+                <StageMark stage={stageFor(n.nodeId) as FlagStage} />
+              </Marker>
+            ))}
+            {sosOnly.map((e) => (
+              <Marker key={`sos-${e.nodeId}`} id={`sos-${e.nodeId}`} lngLat={[e.lon!, e.lat!]}>
+                <StageMark stage="sos" />
+              </Marker>
+            ))}
+            {active && requestedLngLat && (
+              <Marker id="position-request" lngLat={requestedLngLat} anchor="bottom" offset={[0, -14]}>
+                <RequestStatus phase={active.phase} notSent={active.notSent} />
+              </Marker>
+            )}
+          </Map>
+        </BlurTargetView>
+
+        {/* Messages at the top. The map has no page title (user, 2026-12-27). */}
+        <View pointerEvents="box-none" style={{ top: topSpace + 12 }} className="absolute left-4 right-4 items-center gap-2">
+          {isHiker && sos.mine && <SosPanel sos={sos.mine} failed={sos.sendFailed} busy={sosBusy === "safe"} onSafe={confirmSafe} />}
+          {sosBusy === "sos" && !sos.mine && (
+            <View style={MAP_SHADOW} className="rounded-2xl bg-danger px-4 py-3">
+              <LoadingText text="Sending SOS…" className="text-base font-extrabold text-white" />
+            </View>
+          )}
+          {/* Node with no known position: show the request status here instead. */}
+          {active && !requestedLngLat && <RequestStatus phase={active.phase} notSent={active.notSent} />}
+          {topMessage && (
+            <GlassCard className="max-w-[384px] px-4 py-3">
+              <Text className="text-center text-sm text-ink">{topMessage}</Text>
+            </GlassCard>
           )}
         </View>
-      )}
-    </View>
+
+        {/* Round buttons, above the tab bar. They fade out while a card is open. */}
+        <Fade visible={!cardOpen} style={{ position: "absolute", left: 16, bottom: bottomSpace, gap: 12 }}>
+          <MapControl icon="list" label="Legend" onPress={() => togglePanel("legend")} />
+          <View>
+            <MapControl icon="bell" label="Log" color={colors.danger} onPress={() => togglePanel("log")} />
+            {alerts.unread > 0 && (
+              <View
+                pointerEvents="none"
+                accessibilityLabel={`${alerts.unread} unread`}
+                className="absolute -right-0.5 -top-0.5 h-4 w-4 rounded-full border-2 border-card bg-danger"
+              />
+            )}
+          </View>
+        </Fade>
+        <Fade visible={!cardOpen} style={{ position: "absolute", right: 16, bottom: bottomSpace, gap: 12 }}>
+          <MapControl icon="crosshair" label="Centre on me" color="#7c3aed" onPress={centreOnMe} />
+          {isHiker && !sos.mine && (
+            <MapControl icon="warning" label="Emergency" color={colors.danger} onPress={confirmSos} />
+          )}
+        </Fade>
+
+        {cardOpen && (
+          <View style={{ bottom: bottomSpace }} className="absolute left-4 right-4">
+            {selectedNode ? (
+              <NodeCallout
+                node={selectedNode}
+                status={statusOf(selectedNode)}
+                nowSec={nowSec}
+                onClose={() => setSelected(null)}
+                request={
+                  isBase && selectedNode.nodeNum !== myNodeNum
+                    ? {
+                        busy: busy && active?.nodeNum === selectedNode.nodeNum,
+                        disabled: busy,
+                        onPress: () => request(selectedNode.nodeNum),
+                      }
+                    : undefined
+                }
+                stopWatching={
+                  alerts.enabled &&
+                  selectedNode.nodeNum !== myNodeNum &&
+                  (selectedNode.nodeId in alerts.watch || alerted.has(selectedNode.nodeId))
+                    ? () => confirmStopWatching(selectedNode)
+                    : undefined
+                }
+              />
+            ) : panel === "legend" ? (
+              <PanelCard title="Legend" onClose={() => setPanel(null)}>
+                <View className="flex-row flex-wrap gap-x-4 gap-y-1 pb-1">
+                  {(Object.keys(STATUS_COLOR) as NodeStatus[]).map((st) => (
+                    <View key={st} className="flex-row items-center gap-1.5">
+                      <View style={{ backgroundColor: STATUS_COLOR[st] }} className="h-2.5 w-2.5 rounded-full" />
+                      <Text className="text-xs text-muted">{STATUS_LABEL[st]}</Text>
+                    </View>
+                  ))}
+                  {alerts.enabled && (
+                    <View className="flex-row items-center gap-1.5">
+                      <View style={{ backgroundColor: colors.danger }} className="h-2.5 w-2.5 rounded-full" />
+                      <Text className="text-xs text-muted">Signal lost / SOS</Text>
+                    </View>
+                  )}
+                </View>
+                {nodes.length === 0 ? (
+                  <Text className="text-sm text-muted">No nodes heard yet</Text>
+                ) : (
+                  <ScrollView style={{ maxHeight: 280 }}>
+                    {nodes.map((n) => {
+                      const st = statusOf(n);
+                      const noFix = n.lat === undefined || n.lon === undefined;
+                      return (
+                        <PressableScale
+                          key={n.nodeNum}
+                          accessibilityRole="button"
+                          onPress={() => pickFromLegend(n)}
+                          pressedScale={0.97}
+                          className="flex-row items-center gap-3 rounded-2xl px-2 py-2.5"
+                        >
+                          <View
+                            style={{ backgroundColor: stageFor(n.nodeId) !== "ok" ? colors.danger : STATUS_COLOR[st] }}
+                            className="h-3 w-3 rounded-full"
+                          />
+                          <View className="flex-1">
+                            <Text className="font-semibold text-ink">
+                              {n.longName || n.nodeId}
+                            </Text>
+                            <Text className="text-xs text-muted">{noFix ? "No GPS position yet" : n.nodeId}</Text>
+                          </View>
+                          <StatusPill status={st} />
+                        </PressableScale>
+                      );
+                    })}
+                  </ScrollView>
+                )}
+              </PanelCard>
+            ) : (
+              <PanelCard title="Log" onClose={() => setPanel(null)}>
+                <LogList
+                  entries={alerts.log}
+                  nodes={nodes}
+                  // Past the threshold no more lines are added, so the alert line counts on.
+                  live={(e) => {
+                    if (e.kind === "sos") return sosOpen.has(e.nodeId) ? " · still sending" : "";
+                    const w = alerts.watch[e.nodeId];
+                    if (e.kind !== "raised" || !w || w.alertRaisedMs === undefined) return "";
+                    const m = silentMinutes(w, nowSec * 1000);
+                    return m > e.threshold ? liveSuffix(m, e.threshold) : "";
+                  }}
+                  onPick={(nodeId) => {
+                    const n = nodes.find((x) => x.nodeId === nodeId);
+                    if (n) pickFromLegend(n);
+                    else showNotice(`${nodeId} has no GPS position yet`);
+                  }}
+                />
+              </PanelCard>
+            )}
+          </View>
+        )}
+      </Animated.View>
+    </GlassTarget.Provider>
   );
 }
 
@@ -461,7 +497,7 @@ function StageMark({ stage }: { stage: FlagStage }) {
   useEffect(() => {
     if (stage !== "silent") return;
     const loop = Animated.loop(
-      Animated.timing(pulse, { toValue: 1, duration: 1500, easing: Easing.out(Easing.quad), useNativeDriver: true }),
+      Animated.timing(pulse, { toValue: 1, duration: 1500, easing: EASE, useNativeDriver: true }),
     );
     loop.start();
     const id = setInterval(() => setDots((d) => (d % 3) + 1), 500);
@@ -539,7 +575,7 @@ const SOS_STATUS: Record<HikerSos["phase"], string> = {
 };
 
 /** Hiker: the SOS being sent, its status and "I'm safe". */
-function SosPanel({ sos, failed, onSafe }: { sos: HikerSos; failed: boolean; onSafe(): void }) {
+function SosPanel({ sos, failed, busy, onSafe }: { sos: HikerSos; failed: boolean; busy: boolean; onSafe(): void }) {
   const status = failed && sos.phase === "sending" ? "Can't reach your device · retrying" : SOS_STATUS[sos.phase];
   return (
     <View style={MAP_SHADOW} className="w-full max-w-[420px] overflow-hidden rounded-2xl bg-danger">
@@ -549,7 +585,11 @@ function SosPanel({ sos, failed, onSafe }: { sos: HikerSos; failed: boolean; onS
           <Text className="text-base font-extrabold text-white">
             {sos.noResponse ? "SOS sent · no response" : "SOS sent"}
           </Text>
-          <Text className="text-sm text-white">{status}</Text>
+          {status.endsWith("…") ? (
+            <LoadingText text={status} className="text-sm text-white" />
+          ) : (
+            <Text className="text-sm text-white">{status}</Text>
+          )}
           <Text className="text-xs text-white/80">
             Sent {sos.sends} {sos.sends === 1 ? "time" : "times"} · again every 30 s
           </Text>
@@ -557,10 +597,12 @@ function SosPanel({ sos, failed, onSafe }: { sos: HikerSos; failed: boolean; onS
         <PressableScale
           accessibilityRole="button"
           accessibilityLabel="I'm safe"
+          accessibilityState={{ disabled: busy, busy }}
+          disabled={busy}
           onPress={onSafe}
           className="min-h-[44px] items-center justify-center rounded-xl bg-white px-4"
         >
-          <Text className="text-sm font-bold text-danger">I'm safe</Text>
+          <BusyText busy={busy} label="I'm safe" busyLabel="Sending…" className="text-sm font-bold text-danger" />
         </PressableScale>
       </View>
     </View>
@@ -603,7 +645,7 @@ function LogList({
             className="flex-row items-center gap-3 rounded-2xl px-2 py-2.5"
           >
             <View style={{ backgroundColor: LOG_DOT[e.kind] }} className="h-2.5 w-2.5 rounded-full" />
-            <Text className="w-12 text-xs text-muted">{clock(e.at)}</Text>
+            <Text className="min-w-[48px] text-xs text-muted">{clock(e.at)}</Text>
             <Text className={`flex-1 text-sm ${e.kind === "raised" ? "font-semibold text-danger" : "text-ink"}`}>
               {logLine(e, name)}
               {newest.has(e.id) ? live(e) : ""}
@@ -617,7 +659,7 @@ function LogList({
 
 function PanelCard({ title, onClose, children }: { title: string; onClose(): void; children: ReactNode }) {
   return (
-    <View style={MAP_SHADOW} className="gap-2 rounded-2xl border border-line bg-card p-[18px]">
+    <GlassCard className="gap-2 p-[18px]">
       <View className="flex-row items-center justify-between">
         <Text className="text-base font-bold text-ink">{title}</Text>
         <PressableScale accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} hitSlop={12} pressedScale={0.8}>
@@ -625,17 +667,20 @@ function PanelCard({ title, onClose, children }: { title: string; onClose(): voi
         </PressableScale>
       </View>
       {children}
-    </View>
+    </GlassCard>
   );
 }
 
 const PHASE_LOOK: Record<ActiveRequest["phase"], { icon: string; text: string; color: string }> = {
   pending: { icon: "", text: "Requesting…", color: colors.ink },
   success: { icon: "✓", text: "Location updated!", color: "#16a34a" },
-  error: { icon: "✕", text: "Error", color: "#dc2626" },
+  error: { icon: "✕", text: "No answer from the device", color: "#dc2626" },
 };
 
-function RequestStatus({ phase }: { phase: ActiveRequest["phase"] }) {
+/** The request never left: this phone couldn't reach its own device. */
+const NOT_SENT = "Not sent. Check your device's connection";
+
+function RequestStatus({ phase, notSent }: { phase: ActiveRequest["phase"]; notSent?: boolean }) {
   const look = PHASE_LOOK[phase];
   return (
     <View style={MAP_SHADOW} className="flex-row items-center gap-2 rounded-full border border-line bg-card px-3.5 py-2">
@@ -646,9 +691,13 @@ function RequestStatus({ phase }: { phase: ActiveRequest["phase"] }) {
           {look.icon}
         </Text>
       )}
-      <Text style={{ color: look.color }} className="font-semibold">
-        {look.text}
-      </Text>
+      {phase === "pending" ? (
+        <LoadingText text={look.text} className="font-semibold text-ink" />
+      ) : (
+        <Text style={{ color: look.color }} className="shrink font-semibold">
+          {notSent ? NOT_SENT : look.text}
+        </Text>
+      )}
     </View>
   );
 }

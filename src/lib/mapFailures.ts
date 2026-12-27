@@ -4,6 +4,7 @@
 import { LogManager } from "@maplibre/maplibre-react-native";
 import { useSyncExternalStore } from "react";
 import { isMapNetworkError } from "@/lib/mapNetwork";
+import { isPictureCreditNote } from "@/lib/mapPicture";
 
 let lastFailMs: number | null = null;
 const listeners = new Set<() => void>();
@@ -13,6 +14,7 @@ export function installMapLogFilter() {
   if (installed) return;
   installed = true;
   LogManager.onLog((e) => {
+    if (isPictureCreditNote(e.message)) return true;
     if (!isMapNetworkError(e.message)) return false;
     const now = Date.now();
     // Many tiles fail at once: tell the bar at most every 5 s.
