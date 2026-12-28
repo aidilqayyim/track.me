@@ -2,34 +2,26 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { MAP_OFFLINE_SHOW_MS, isMapNetworkError, mapOfflineText } from "../src/lib/mapNetwork.ts";
 
-test("download failures from MapLibre count as the map being offline", () => {
-  assert.equal(
-    isMapNetworkError(
-      "Failed to load source openmaptiles: java.security.cert.CertPathValidatorException: Trust anchor for certification path not found.",
-    ),
-    true,
-  );
-  assert.equal(isMapNetworkError("Failed to load glyph range 0-255 for font stack Noto Sans Regular:( timeout)"), true);
-  assert.equal(isMapNetworkError("Failed to load tile 14/13000/8000=>13000: Unable to resolve host"), true);
-  assert.equal(isMapNetworkError("Request failed due to a temporary error: Unable to resolve host \"tiles.openfreemap.org\""), true);
+test("download failures from Mapbox count as the map being offline", () => {
+  const host = 'Unable to resolve host "api.mapbox.com": No address associated with hostname';
+  for (const m of [
+    `Failed to load style 'mapbox://styles/mapbox/outdoors-v12': ${host}`,
+    `Failed to load source composite: ${host}`,
+    `Failed to load tile 14/12821/8055=>14 for source composite: ${host}`,
+    `Failed to load glyph range 0-255 for font stack DIN Pro Medium,Arial Unicode MS Regular: ${host}`,
+    "Failed to load tile: java.security.cert.CertPathValidatorException: Trust anchor for certification path not found.",
+  ]) {
+    assert.equal(isMapNetworkError(m), true, m);
+    assert.equal(isMapNetworkError(`Map load failed: ${m}`), true, m);
+  }
 });
 
-test("MapLibre's thread and category prefix doesn't hide a download failure", () => {
-  assert.equal(
-    isMapNetworkError(
-      "{com.trackme.app}[Style]: Failed to load source openmaptiles: java.security.cert.CertPathValidatorException: Trust anchor for certification path not found.",
-    ),
-    true,
-  );
-  assert.equal(
-    isMapNetworkError(
-      "{TextureViewRend}[Style]: Failed to load glyph range 0-255 for font stack Noto Sans Regular:( java.security.cert.CertPathValidatorException: Trust anchor for certification path not found.)",
-    ),
-    true,
-  );
+test("a server that answers isn't the map being offline, so a wrong token still shows as an error", () => {
+  assert.equal(isMapNetworkError("Map load failed: Failed to load style 'x': HTTP status code 401. Not Authorized"), false);
+  assert.equal(isMapNetworkError("Map load failed: Failed to load tile: HTTP status code 403"), false);
 });
 
-test("other MapLibre messages still show as before", () => {
+test("other Mapbox messages still show as before", () => {
   assert.equal(isMapNetworkError("Failed to parse style: unexpected token"), false);
   assert.equal(isMapNetworkError("Layer node-dots: missing source"), false);
 });

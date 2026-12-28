@@ -2,7 +2,7 @@
 
 Every problem met while building Track.Me, how it was found, what caused it and how it was handled, plus the known limitations of the system. It is a record for the FYP report.
 
-Last updated: 2026-12-16.
+Last updated: 2026-12-28.
 
 **Sources.** `PROJECT_BRIEF.md`, `DATABASE_SQL.md`, the phase designs and plans in `docs/superpowers/`, the git history, and working notes from earlier sessions. Earlier sessions only left their conclusions in these files, so entries before 2026-12-12 give the cause and fix as recorded there, with less detail on how they were found.
 
@@ -46,7 +46,8 @@ Last updated: 2026-12-16.
 | 41 | Background | App paused in the background: timers stopped and Android could close it | Fixed (phone-tested 2026-12-17) |
 | 42 | Map | Own Heltec's dot missing after it was switched off and on | Fixed (phone-tested 2026-12-17) |
 | 43 | Alerts | Signal-loss alert design limits (sound, pauses, what counts as silent) | Built (to check on the phone) |
-| 28–36 | Design | Known limitations of the system | Limitation |
+| 46 | Map | Build failed with MapLibre and Mapbox installed together | Fixed (phone-tested 2026-12-28) |
+| 28–36, 47 | Design | Known limitations of the system | Limitation |
 
 ## Environment and tooling
 
@@ -199,7 +200,13 @@ Found in a review of `DATABASE_SQL.md` before it was run in Supabase. All were f
 ### 40. Offline map changed to a MapLibre offline pack
 - **Why (2026-12-16):** the downloaded Protomaps map looked plainer than the online Liberty map, and their data layouts differ, so the Liberty style can't be pointed at the Protomaps file.
 - **Change:** the Connect tab now saves the Liberty style itself as a MapLibre offline pack, 50 km around UPM at zoom 0 to 14 (about 650 tiles; OpenFreeMap's data stops at zoom 14). The old Protomaps files stay in Supabase Storage, unused. Their copy on the phone is removed when the new map is downloaded.
-- **Status:** built, to be checked on the phones.
+- **Status:** built, to be checked on the phones. Replaced by Mapbox on 2026-12-28 (issue 46).
+
+### 46. MapLibre and Mapbox can't be in the same build
+- **Symptom (2026-12-28):** after adding `@rnmapbox/maps`, the Android build stopped with `duplicate symbol: … NativeMapViewModuleSpecJSI`.
+- **Cause:** both packages define a native module with the same name, `NativeMapViewModule`.
+- **Fix:** MapLibre was removed and the whole map moved to Mapbox Outdoors, with the offline map as Mapbox's own download (50 km around UPM, zoom 0 to 16).
+- **Status:** fixed (phone-tested by the user, 2026-12-28).
 
 ## Interface
 
@@ -277,3 +284,16 @@ Found in a review of `DATABASE_SQL.md` before it was run in Supabase. All were f
 34. **Background running has limits.** A foreground service keeps the app running with the screen off or the app in the background (issue 41). Swiping Track.Me away from recent apps stops it (confirmed 2026-12-17; reopening starts it again), because the Bluetooth link lives in the app's screens. Vivo and Oppo phones may still close it unless battery use is set to "Allow background activity" or "Unrestricted".
 35. **Meshtastic version dependence.** The app targets firmware 2.7.26's Bluetooth API and protobufs. Issue 15 shows a UUID mismatch can break it silently, so other firmware versions need re-checking.
 36. **Offline map coverage.** Only UPM Serdang is prepared. The actual test trail needs its own extract once the trail and radius are known, and a large radius means a large download.
+47. **Positions come only from GPS.** Each Heltec finds its own position with GPS and sends the coordinates over LoRa. If GPS fails under dense canopy, the system has no second way to locate a hiker.
+    - **What still works:** the map keeps the hiker's last known position, and the base gets the signal-loss alert when no new position arrives within the threshold (10 minutes by default), even if the device's radio still works (issue 43).
+    - **What doesn't:** a hiker whose device has never sent a position since pairing isn't watched. "Last heard" on the node's card counts any radio packet, so it can be newer than the position shown.
+    - **Why not triangulation:** locating a hiker from radio signals needs at least three receivers at known, fixed positions that all hear the hiker directly, and the project has two devices. Distance estimated from signal strength (RSSI) is unreliable in forest, because trees, terrain and the hiker's body all weaken the signal. After a relay, the measured strength is the relay's, not the hiker's. Methods based on arrival time need receivers synchronised far more precisely than stock Meshtastic allows.
+
+## Future ideas
+
+Not planned or built. These could follow the current version.
+
+- **Triangulation as a backup for GPS.** Fixed relay stations along a trail, at surveyed positions, could estimate a rough search area for a hiker whose GPS has failed. It needs at least three stations in direct range of the hiker, field tests of the error under canopy, and probably custom firmware or extra hardware. It would support GPS, not replace it (limitation 47).
+- **A new channel key for each trip.** The private channel's key stays the same between trips, so a device from an earlier trip can still read the channel. A new key per trip would prevent that.
+- **User accounts for the online data.** Supabase Auth would limit who can read and change the stored positions, messages and alerts (limitation 28).
+- **An iPhone version.** It needs a Mac, or a paid Apple account with EAS builds (limitation 29).

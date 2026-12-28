@@ -15,7 +15,7 @@ IoT hiker tracking app for dense forest (Final-Year Project, UPM). Hikers and a 
 
 ## Stack and commands
 
-- Expo + React Native development build (not Expo Go), TypeScript, NativeWind, MapLibre, local SQLite cache, Supabase.
+- Expo + React Native development build (not Expo Go), TypeScript, NativeWind, Mapbox (`@rnmapbox/maps`), local SQLite cache, Supabase.
 - **Package manager: Yarn classic 1.x only.** Never use npm or pnpm. Use `yarn add`, `yarn start`, etc.
 - Node 22 LTS through fnm (v22.23.5 is fnm's default). A shell that doesn't load fnm still gets the system v25, so check `node -v` if a build fails strangely.
 - Android first. Test only on a real phone over USB with the real Heltec V4. No emulator and no mock device.
@@ -27,7 +27,7 @@ IoT hiker tracking app for dense forest (Final-Year Project, UPM). Hikers and a 
 - Two roles only: `hiker` and `base`. The relay station is a plain device with no app.
 - Meshtastic is the only firmware. Identity is the device node ID, with no accounts (open anon access is a documented limitation).
 - Positions and messages upload from any phone that has internet. Use an offline queue that follows section 7 of `DATABASE_SQL.md` (upload order, error codes, separate status updates). Dedupe keys: positions `(node_id, packet_id, recorded_at)`, messages `(sender_node_id, packet_id)`, alerts `(node_id, raised_at)`.
-- Maps use OpenStreetMap data. Offline maps are a MapLibre offline pack of OpenFreeMap's Liberty style (50 km around UPM, zoom 0 to 14), downloaded once in the app (changed 2026-12-16; the older PMTiles files in Supabase Storage are unused). Do not bulk download from the public OSM tile server.
+- Maps use OpenStreetMap data. The map is Mapbox Outdoors, and the offline map is Mapbox's own download of that style (50 km around UPM, zoom 0 to 16), done once in the app (changed 2026-12-28 from MapLibre and OpenFreeMap; the older PMTiles files in Supabase Storage are unused). The token is `EXPO_PUBLIC_MAPBOX_TOKEN` in `.env`. Do not bulk download from the public OSM tile server.
 - Signal-loss alert defaults to 10 minutes and alerts the base only. The base has a manual "Alert nearby hikers" button that sends a channel message.
 - Devices are reused by different people, and a hike is a one-time trip. The phone saves its pairing time and shows only messages since then (`chat_for(node, since)`), so a new trip starts with an empty chat. There is no `sessions` table. `role` (`hiker` or `base`) is on `nodes`.
 - Deleting a node renames it to `deleted_<id>` everywhere instead of removing history.

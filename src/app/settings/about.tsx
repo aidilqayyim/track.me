@@ -8,8 +8,7 @@ import { Text } from "@/components/ui/Text";
 const LINKS = [
   { label: "Meshtastic", what: "The devices' radio software", url: "https://meshtastic.org" },
   { label: "OpenStreetMap", what: "The map's data", url: "https://www.openstreetmap.org/copyright" },
-  { label: "OpenFreeMap", what: "The online map", url: "https://openfreemap.org" },
-  { label: "MapLibre", what: "Draws the map", url: "https://maplibre.org" },
+  { label: "Mapbox", what: "The map, online and offline", url: "https://www.mapbox.com/about/maps" },
 ];
 
 const open = (url: string) =>

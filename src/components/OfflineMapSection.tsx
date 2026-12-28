@@ -46,7 +46,7 @@ export function OfflineMapSection() {
   // Stop progress updates when leaving the screen. The download itself carries on.
   useEffect(
     () => () => {
-      void findPack().then(stopListening, () => {});
+      stopListening();
     },
     [],
   );

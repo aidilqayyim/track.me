@@ -1,7 +1,8 @@
 // The offline map area: a square around a centre point. No imports, so Node's test runner can load it.
 
-/** OpenFreeMap's Liberty style: the map shown online, and the one saved for offline use. */
-export const MAP_STYLE_URL = "https://tiles.openfreemap.org/styles/liberty";
+/** Mapbox Outdoors (user, 2026-12-28, after also trying Streets): the map shown online, and the one
+ * saved for offline use. */
+export const MAP_STYLE_URL = "mapbox://styles/mapbox/outdoors-v12";
 
 export type Bounds = [west: number, south: number, east: number, north: number];
 
@@ -18,18 +19,23 @@ export function squareBounds(center: [lon: number, lat: number], km: number): Bo
 const center: [number, number] = [101.715, 3.0];
 
 /**
- * 50 km around UPM (user's choice, 2026-12-16). OpenFreeMap's data stops at zoom 14 and the map
- * enlarges it beyond that, so zoom 14 is the most worth downloading (about 650 tiles).
+ * 50 km around UPM (user's choice, 2026-12-16), up to zoom 16 (user, 2026-12-28). Mapbox allows 750
+ * tile packs on a phone and this takes about 50. The name says the style: another style is another map.
  */
 export const OFFLINE_AREA = {
-  name: "upm-50km",
+  name: "upm-50km-outdoors",
   label: "50 km around UPM",
   center,
   km: 50,
   minZoom: 0,
-  maxZoom: 14,
+  maxZoom: 16,
   bounds: squareBounds(center, 50),
 } as const;
+
+/** Every file is saved. While Mapbox is still counting them it says 0 of 0. */
+export function isWhole(completed: number, required: number): boolean {
+  return required > 0 && completed >= required;
+}
 
 /** A download percentage for display: whole number, 0 to 100. */
 export function packPercent(p: number | undefined): number {

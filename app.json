@@ -44,7 +44,6 @@
           "recordAudioAndroid": false
         }
       ],
-      "@maplibre/maplibre-react-native",
       [
         "expo-font",
         {
@@ -97,7 +96,8 @@
             "./assets/sounds/siren.wav"
           ]
         }
-      ]
+      ],
+      "@rnmapbox/maps"
     ],
     "experiments": {
       "typedRoutes": true

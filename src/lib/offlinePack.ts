@@ -1,28 +1,29 @@
-// The offline map: a MapLibre offline pack of the online Liberty style for OFFLINE_AREA.
-// MapLibre keeps the pack in its own database and serves it automatically when there's no internet,
-// so the Map screen always asks for the same online style.
-import { OfflineManager, type OfflinePack } from "@maplibre/maplibre-react-native";
+// The offline map: Mapbox's own download of the map style for OFFLINE_AREA. Mapbox serves it
+// automatically when there's no internet, so the Map screen always asks for the same style.
+import { offlineManager } from "@rnmapbox/maps";
 import * as FileSystem from "expo-file-system/legacy";
 import { useEffect, useSyncExternalStore } from "react";
-import { MAP_STYLE_URL, OFFLINE_AREA } from "@/lib/offlineArea";
+import { NativeEventEmitter, NativeModules } from "react-native";
+import { mapboxReady } from "@/lib/mapbox";
+import { MAP_STYLE_URL, OFFLINE_AREA, isWhole } from "@/lib/offlineArea";
+
+type OfflinePack = NonNullable<Awaited<ReturnType<typeof offlineManager.getPack>>>;
 
 export type PackProgress = {
-  /** 0 to 100, as MapLibre reports it. */
+  /** 0 to 100. */
   percentage: number;
   complete: boolean;
   /** Downloading now. */
   active: boolean;
-  tiles: number;
   bytes: number;
 };
 
-const toProgress = (s: Awaited<ReturnType<OfflinePack["status"]>>): PackProgress => ({
-  percentage: s.percentage,
-  complete: s.state === "complete" || s.percentage >= 100,
-  active: s.state === "active",
-  tiles: s.completedTileCount,
-  bytes: s.completedResourceSize,
-});
+type Counts = { percentage: number | null; completedResourceCount?: number; requiredResourceCount?: number; completedResourceSize?: number };
+
+const toProgress = (s: Counts): PackProgress => {
+  const complete = isWhole(s.completedResourceCount ?? 0, s.requiredResourceCount ?? 0);
+  return { percentage: s.percentage ?? 0, complete, active: !complete && downloading, bytes: s.completedResourceSize ?? 0 };
+};
 
 // Whether the whole map is saved, for the "No internet" bar. null: not looked up yet.
 let saved: boolean | null = null;
@@ -52,66 +53,109 @@ export function useOfflineMapSaved(): boolean | null {
 }
 
 export async function findPack(): Promise<OfflinePack | null> {
-  const packs = await OfflineManager.getPacks();
-  const pack = packs.find((p) => p.metadata?.name === OFFLINE_AREA.name) ?? null;
+  await mapboxReady;
+  const packs = await offlineManager.getPacks();
+  const pack = packs.find((p) => p.name === OFFLINE_AREA.name) ?? null;
   if (!pack) setSaved(false);
   return pack;
 }
 
 export async function packProgress(pack: OfflinePack): Promise<PackProgress> {
-  const progress = toProgress(await pack.status());
+  // It has no status when the download stopped before anything was saved.
+  const status = await pack.status().catch(() => null);
+  const progress = toProgress(status ?? { percentage: 0 });
   setSaved(progress.complete);
   return progress;
 }
 
 type Listeners = { onProgress(p: PackProgress): void; onError(message: string): void };
 
-/** Starts the download, or resumes a pack that stopped part way (for example, lost internet). */
-export async function downloadPack({ onProgress: report, onError }: Listeners): Promise<void> {
-  const onProgress = (p: PackProgress) => {
-    if (p.complete) setSaved(true);
-    report(p);
-  };
-  await removeOldPmtilesMap();
-  const existing = await findPack();
-  if (existing) {
-    await OfflineManager.addListener(
-      existing.id,
-      (_p, s) => onProgress(toProgress(s)),
-      (_p, e) => onError(e.message),
+/** A download is running. It ends with the app, so this needs no saving. */
+let downloading = false;
+/** The page showing the download, while it's open. */
+let page: Listeners | null = null;
+let listening = false;
+
+// Mapbox's events, read directly: the package's own listeners stop at the first "complete", which it
+// also sends while it's still counting the files (0 of 0).
+function listen(): void {
+  if (listening) return;
+  listening = true;
+  const names = NativeModules.RNMBXModule.OfflineCallbackName as { Progress: string; Error: string };
+  const events = new NativeEventEmitter(NativeModules.RNMBXOfflineModule);
+  events.addListener(names.Progress, (e) => {
+    const { payload } = e as { payload: Counts & { name: string } };
+    if (payload.name !== OFFLINE_AREA.name) return;
+    const progress = toProgress(payload);
+    if (progress.complete) {
+      downloading = false;
+      setSaved(true);
+    }
+    page?.onProgress(progress);
+  });
+  events.addListener(names.Error, (e) => {
+    const { payload } = e as { payload: { name: string; message: string } };
+    if (payload.name !== OFFLINE_AREA.name) return;
+    downloading = false;
+    page?.onError(payload.message);
+  });
+}
+
+/** Starts the download, resumes one that stopped part way (for example, lost internet), or follows
+ * the one that is running. */
+export async function downloadPack(listeners: Listeners): Promise<void> {
+  page = listeners;
+  if (downloading) return;
+  downloading = true;
+  try {
+    listen();
+    await removeOldMaps();
+    const existing = await findPack();
+    if (existing) {
+      await existing.resume();
+      return;
+    }
+    const [west, south, east, north] = OFFLINE_AREA.bounds;
+    await offlineManager.createPack(
+      {
+        name: OFFLINE_AREA.name,
+        styleURL: MAP_STYLE_URL,
+        bounds: [
+          [east, north],
+          [west, south],
+        ],
+        minZoom: OFFLINE_AREA.minZoom,
+        maxZoom: OFFLINE_AREA.maxZoom,
+      },
+      () => {},
     );
-    await existing.resume();
-    return;
+  } catch (e) {
+    downloading = false;
+    throw e;
   }
-  await OfflineManager.createPack(
-    {
-      mapStyle: MAP_STYLE_URL,
-      bounds: [...OFFLINE_AREA.bounds],
-      minZoom: OFFLINE_AREA.minZoom,
-      maxZoom: OFFLINE_AREA.maxZoom,
-      metadata: { name: OFFLINE_AREA.name },
-    },
-    (_p, s) => onProgress(toProgress(s)),
-    (_p, e) => onError(e.message),
-  );
 }
 
 export async function deletePack(): Promise<void> {
-  const pack = await findPack();
-  if (pack) {
-    OfflineManager.removeListener(pack.id);
-    await OfflineManager.deletePack(pack.id);
+  if (await findPack()) {
+    await offlineManager.deletePack(OFFLINE_AREA.name);
     setSaved(false);
   }
-  await removeOldPmtilesMap();
+  await removeOldMaps();
 }
 
-export function stopListening(pack: OfflinePack | null): void {
-  if (pack) OfflineManager.removeListener(pack.id);
+/** The page is closed. The download itself carries on. */
+export function stopListening(): void {
+  page = null;
 }
 
-/** The earlier Protomaps download (before 2026-12-16) is no longer used; free its space. */
-async function removeOldPmtilesMap(): Promise<void> {
-  if (!FileSystem.documentDirectory) return;
-  await FileSystem.deleteAsync(`${FileSystem.documentDirectory}maps/`, { idempotent: true }).catch(() => {});
+/** Maps saved by earlier versions, no longer used: Protomaps files (before 2026-12-16) and
+ * MapLibre's database (before 2026-12-28). Free their space. */
+async function removeOldMaps(): Promise<void> {
+  const dir = FileSystem.documentDirectory;
+  if (!dir) return;
+  await Promise.all(
+    ["maps/", "mbgl-offline.db", "mbgl-offline.db-journal"].map((name) =>
+      FileSystem.deleteAsync(dir + name, { idempotent: true }).catch(() => {}),
+    ),
+  );
 }

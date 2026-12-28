@@ -1,13 +1,4 @@
-import {
-  Camera,
-  GeoJSONSource,
-  Layer,
-  Map,
-  Marker,
-  type CameraRef,
-  type MapRef,
-  type StyleSpecification,
-} from "@maplibre/maplibre-react-native";
+import { Camera, CircleLayer, MapView, MarkerView, ShapeSource, SymbolLayer } from "@rnmapbox/maps";
 import { BlurTargetView } from "expo-blur";
 import { useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from "react";
@@ -35,28 +26,72 @@ import { liveSuffix, logLine, type LogEntry } from "@/lib/alerts/logText";
 import { silentMinutes, stageOf } from "@/lib/alerts/watch";
 import type { HikerSos } from "@/lib/sos/state";
 import { STATUS_LABEL, drawRank, nodeStatus, type MeshNode, type NodeStatus } from "@/lib/mesh/nodes";
+import { useMapboxReady } from "@/lib/mapbox";
 import { MAP_STYLE_URL } from "@/lib/offlineArea";
 
 const UPM_CENTER: [number, number] = [101.715, 3.0];
-const BLANK_STYLE: StyleSpecification = {
+const BLANK_STYLE = JSON.stringify({
   version: 8,
   sources: {},
   layers: [{ id: "bg", type: "background", paint: { "background-color": "#eef2f1" } }],
-};
+});
 
 /** Which bottom card is open. Only one at a time. */
 type Panel = "legend" | "log" | null;
 
-// The Liberty style always; with no internet MapLibre serves it from the saved offline map.
+// The Mapbox style always; with no internet Mapbox serves it from the saved offline map.
 // "blank" only when it can't load at all (no internet and nothing saved).
-type BaseMap = { kind: "online"; style: string } | { kind: "blank"; style: StyleSpecification };
+type BaseMap = "online" | "blank";
+
+const NODE_DOTS = (
+  <CircleLayer
+    key="node-dots"
+    id="node-dots"
+    style={{
+      // At one place: a hiker in trouble on top, then you, then the others.
+      circleSortKey: ["get", "rank"],
+      circleRadius: 8,
+      circleColor: ["get", "color"],
+      circleStrokeColor: "#ffffff",
+      circleStrokeWidth: 2,
+    }}
+  />
+);
+
+/** Labels need the style's fonts; the blank fallback has none. */
+const NODE_LABELS = (
+  <SymbolLayer
+    key="node-labels"
+    id="node-labels"
+    style={{
+      textField: ["get", "label"],
+      // A pair the style uses itself, so it's in the offline map too.
+      textFont: ["DIN Pro Medium", "Arial Unicode MS Regular"],
+      textSize: 12,
+      // Under the dot, or at another side when a name is there already.
+      textVariableAnchor: ["top", "bottom", "left", "right"],
+      textRadialOffset: 1.2,
+      symbolSortKey: ["-", 0, ["get", "rank"]],
+      textColor: colors.ink,
+      textHaloColor: "#ffffff",
+      textHaloWidth: 1.5,
+    }}
+  />
+);
+
+/** The logo and credits button sit at the top left (user, 2026-12-28). Mapbox requires them to stay
+ * visible on the map, so the messages start below them. */
+const LOGO_LEFT = 16;
+const CREDITS_LEFT = LOGO_LEFT + 92;
+const LOGO_TOP = 8;
+const MESSAGES_TOP = LOGO_TOP + 32;
 
 export default function MapScreen() {
   const { nodes, nowSec, thresholdMinutes, myNodeNum } = useNodes();
-  const cameraRef = useRef<CameraRef>(null);
+  const cameraRef = useRef<Camera>(null);
   const [selected, setSelected] = useState<number | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [base, setBase] = useState<BaseMap>({ kind: "online", style: MAP_STYLE_URL });
+  const [base, setBase] = useState<BaseMap>("online");
   const [panel, setPanel] = useState<Panel>(null);
   const { pairing } = useDevice();
   const alerts = useAlerts();
@@ -76,22 +111,28 @@ export default function MapScreen() {
   const topSpace = useTopSpace();
   const bottomSpace = useTabBarSpace();
 
-  const mapRef = useRef<MapRef>(null);
+  const mapRef = useRef<MapView>(null);
   // What the glass buttons and cards blur: only the map, never themselves.
   const mapTarget = useRef<ComponentRef<typeof View>>(null);
-  const mapMoved = useTakeMapPicture(mapRef, base.kind === "online");
+  const mapIdle = useTakeMapPicture(mapRef, base === "online");
+  const mapReady = useMapboxReady();
+  /** The map's style has loaded, so a later error is only a missing piece of it. */
+  const styleLoaded = useRef(false);
   const { opacity, drawn } = useMapFade();
 
   // A blank map retries the real one on the next visit (internet back, or a map just downloaded).
   useFocusEffect(
     useCallback(() => {
-      setBase((prev) => (prev.kind === "blank" ? { kind: "online", style: MAP_STYLE_URL } : prev));
+      setBase((prev) => {
+        if (prev === "blank") styleLoaded.current = false;
+        return "online";
+      });
     }, []),
   );
 
   // No internet and no offline map: keep showing the dots on a plain background.
-  const onMapFailed = () => {
-    if (base.kind === "online") setBase({ kind: "blank", style: BLANK_STYLE });
+  const onMapError = (e?: { type?: string }) => {
+    if (base === "online" && e?.type === "style" && !styleLoaded.current) setBase("blank");
   };
 
   const geojson = useMemo<GeoJSON.FeatureCollection>(
@@ -139,7 +180,7 @@ export default function MapScreen() {
     const key = `${active.seq}:${active.phase === "success" ? "success" : "start"}`;
     if (centredFor.current === key) return;
     centredFor.current = key;
-    cameraRef.current?.easeTo({ center: requestedLngLat, zoom: 16, duration: 600 });
+    cameraRef.current?.setCamera({ centerCoordinate: requestedLngLat, zoomLevel: 16, animationDuration: 600, animationMode: "easeTo" });
   }, [active, requestedLngLat]);
 
   const selectedNode = nodes.find((n) => n.nodeNum === selected);
@@ -151,7 +192,7 @@ export default function MapScreen() {
   };
 
   const centreOn = (lat: number, lon: number) =>
-    cameraRef.current?.easeTo({ center: [lon, lat], zoom: 16, duration: 600 });
+    cameraRef.current?.setCamera({ centerCoordinate: [lon, lat], zoomLevel: 16, animationDuration: 600, animationMode: "easeTo" });
 
   const centreOnMe = () => {
     if (me?.lat === undefined || me.lon === undefined) {
@@ -256,7 +297,7 @@ export default function MapScreen() {
   const cardOpen = selectedNode !== undefined || panel !== null;
   const topMessage =
     notice ??
-    (base.kind === "blank"
+    (base === "blank"
       ? "No offline map saved. Download it on the Settings page."
       : nodes.length === 0
         ? "No nodes yet. Pair your device on the Connect page."
@@ -266,89 +307,68 @@ export default function MapScreen() {
     <GlassTarget.Provider value={mapTarget}>
       <Animated.View needsOffscreenAlphaCompositing style={{ flex: 1, opacity }}>
         <BlurTargetView ref={mapTarget} style={{ flex: 1, backgroundColor: colors.page }}>
-          <Map
-            ref={mapRef}
-            style={{ flex: 1 }}
-            mapStyle={base.style}
-            onDidFinishLoadingMap={mapMoved}
-            onDidFinishRenderingFrame={drawn}
-            onDidFinishRenderingFrameFully={drawn}
-            onRegionDidChange={mapMoved}
-            onDidFailLoadingMap={onMapFailed}
-            // A TextureView, so the glass tab bar can blur the map behind it.
-            androidView="texture"
-          >
-            <Camera ref={cameraRef} initialViewState={{ center: UPM_CENTER, zoom: 13 }} />
-            <GeoJSONSource
-              id="nodes"
-              data={geojson}
-              hitbox={{ top: 16, right: 16, bottom: 16, left: 16 }}
-              onPress={(e) => {
-                const num = e.nativeEvent.features[0]?.properties?.nodeNum;
-                if (typeof num === "number") {
-                  setPanel(null);
-                  setSelected(num);
-                }
+          {mapReady && (
+            <MapView
+              ref={mapRef}
+              style={{ flex: 1 }}
+              {...(base === "blank" ? { styleJSON: BLANK_STYLE } : { styleURL: MAP_STYLE_URL })}
+              projection="mercator"
+              onDidFinishLoadingStyle={() => {
+                styleLoaded.current = true;
               }}
+              onDidFinishRenderingFrame={drawn}
+              onDidFinishRenderingFrameFully={drawn}
+              onMapIdle={mapIdle}
+              onMapLoadingError={onMapError}
+              // A TextureView, so the glass tab bar can blur the map behind it.
+              surfaceView={false}
+              scaleBarEnabled={false}
+              compassEnabled
+              compassFadeWhenNorth
+              compassPosition={{ top: topSpace + 12, right: 16 }}
+              logoPosition={{ top: topSpace + LOGO_TOP, left: LOGO_LEFT }}
+              attributionPosition={{ top: topSpace + LOGO_TOP, left: CREDITS_LEFT }}
             >
-              <Layer
-                id="node-dots"
-                type="circle"
-                // At one place: a hiker in trouble on top, then you, then the others.
-                layout={{ "circle-sort-key": ["get", "rank"] }}
-                paint={{
-                  "circle-radius": 8,
-                  "circle-color": ["get", "color"],
-                  "circle-stroke-color": "#ffffff",
-                  "circle-stroke-width": 2,
-                }}
-              />
-              {/* Labels need the style's fonts; the blank fallback has none. */}
-              {base.kind !== "blank" && (
-                <Layer
-                  id="node-labels"
-                  type="symbol"
-                  layout={{
-                    "text-field": ["get", "label"],
-                    "text-font": ["Noto Sans Regular"],
-                    "text-size": 12,
-                    // Under the dot, or at another side when a name is there already.
-                    "text-variable-anchor": ["top", "bottom", "left", "right"],
-                    "text-radial-offset": 1.2,
-                    "symbol-sort-key": ["-", 0, ["get", "rank"]],
-                  }}
-                  paint={{ "text-color": colors.ink, "text-halo-color": "#ffffff", "text-halo-width": 1.5 }}
-                />
-              )}
-            </GeoJSONSource>
-            {flagged.map((n) => (
-              <Marker
-                key={n.nodeNum}
-                id={`stage-${n.nodeNum}`}
-                lngLat={[n.lon!, n.lat!]}
-                onPress={() => {
-                  setPanel(null);
-                  setSelected(n.nodeNum);
+              <Camera ref={cameraRef} defaultSettings={{ centerCoordinate: UPM_CENTER, zoomLevel: 13 }} />
+              <ShapeSource
+                id="nodes"
+                shape={geojson}
+                hitbox={{ width: 32, height: 32 }}
+                onPress={(e) => {
+                  const num = e.features[0]?.properties?.nodeNum;
+                  if (typeof num === "number") {
+                    setPanel(null);
+                    setSelected(num);
+                  }
                 }}
               >
-                <StageMark stage={stageFor(n.nodeId) as FlagStage} />
-              </Marker>
-            ))}
-            {sosOnly.map((e) => (
-              <Marker key={`sos-${e.nodeId}`} id={`sos-${e.nodeId}`} lngLat={[e.lon!, e.lat!]}>
-                <StageMark stage="sos" />
-              </Marker>
-            ))}
-            {active && requestedLngLat && (
-              <Marker id="position-request" lngLat={requestedLngLat} anchor="bottom" offset={[0, -14]}>
-                <RequestStatus phase={active.phase} notSent={active.notSent} />
-              </Marker>
-            )}
-          </Map>
+                {base === "blank" ? NODE_DOTS : [NODE_DOTS, NODE_LABELS]}
+              </ShapeSource>
+              {/* Taps go through these marks to the dot under them. */}
+              {flagged.map((n) => (
+                <MarkerView key={n.nodeNum} coordinate={[n.lon!, n.lat!]} allowOverlap pointerEvents="none">
+                  <StageMark stage={stageFor(n.nodeId) as FlagStage} />
+                </MarkerView>
+              ))}
+              {sosOnly.map((e) => (
+                <MarkerView key={`sos-${e.nodeId}`} coordinate={[e.lon!, e.lat!]} allowOverlap pointerEvents="none">
+                  <StageMark stage="sos" />
+                </MarkerView>
+              ))}
+              {active && requestedLngLat && (
+                <MarkerView key="position-request" coordinate={requestedLngLat} anchor={{ x: 0.5, y: 1 }} allowOverlap pointerEvents="none">
+                  {/* Above the dot. */}
+                  <View style={{ paddingBottom: 14 }}>
+                    <RequestStatus phase={active.phase} notSent={active.notSent} />
+                  </View>
+                </MarkerView>
+              )}
+            </MapView>
+          )}
         </BlurTargetView>
 
         {/* Messages at the top. The map has no page title (user, 2026-12-27). */}
-        <View pointerEvents="box-none" style={{ top: topSpace + 12 }} className="absolute left-4 right-4 items-center gap-2">
+        <View pointerEvents="box-none" style={{ top: topSpace + MESSAGES_TOP }} className="absolute left-4 right-4 items-center gap-2">
           {isHiker && sos.mine && <SosPanel sos={sos.mine} failed={sos.sendFailed} busy={sosBusy === "safe"} onSafe={confirmSafe} />}
           {sosBusy === "sos" && !sos.mine && (
             <View style={MAP_SHADOW} className="rounded-2xl bg-danger px-4 py-3">

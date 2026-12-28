@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { OFFLINE_AREA, packPercent, squareBounds } from "../src/lib/offlineArea.ts";
+import { OFFLINE_AREA, isWhole, packPercent, squareBounds } from "../src/lib/offlineArea.ts";
 
 test("squareBounds makes a square of the given width around the centre", () => {
   const [w, s, e, n] = squareBounds([101.715, 3.0], 50);
@@ -12,11 +12,11 @@ test("squareBounds makes a square of the given width around the centre", () => {
   assert.ok(Math.abs(e - 101.715 - (101.715 - w)) < 1e-9);
 });
 
-test("the offline area is 50 km around UPM, zoom 0 to 14", () => {
+test("the offline area is 50 km around UPM, zoom 0 to 16", () => {
   assert.equal(OFFLINE_AREA.km, 50);
   assert.deepEqual(OFFLINE_AREA.center, [101.715, 3.0]);
   assert.equal(OFFLINE_AREA.minZoom, 0);
-  assert.equal(OFFLINE_AREA.maxZoom, 14);
+  assert.equal(OFFLINE_AREA.maxZoom, 16);
   assert.deepEqual(OFFLINE_AREA.bounds, squareBounds([101.715, 3.0], 50));
 });
 
@@ -27,4 +27,10 @@ test("packPercent rounds down and stays within 0 to 100", () => {
   assert.equal(packPercent(100), 100);
   assert.equal(packPercent(130), 100);
   assert.equal(packPercent(Number.NaN), 0);
+});
+
+test("a saved map is whole only when every file is there, and never while the count is still 0 of 0", () => {
+  assert.equal(isWhole(0, 0), false);
+  assert.equal(isWhole(10, 250), false);
+  assert.equal(isWhole(250, 250), true);
 });

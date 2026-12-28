@@ -6,26 +6,43 @@
  * on at most 2048 px of height. */
 export const SHRINK = 4;
 
-type View = { center: [number, number]; zoom: number; bearing: number; pitch: number };
+/** Where the map is looking. */
+export type MapViewpoint = { center: [number, number]; zoom: number; bearing: number; pitch: number };
 
-/** The camera and size for a small picture of exactly what the map shows. */
-export function pictureOf(view: View, screenWidth: number, screenHeight: number) {
+/** The camera and size for a small picture of exactly what the map shows. Mapbox wants the size in
+ * pixels, and draws `density` (rounded down) pixels for each of the screen's units. */
+export function pictureOf(view: MapViewpoint, screenWidth: number, screenHeight: number, density: number) {
+  const ratio = Math.max(Math.trunc(density), 1);
   return {
     center: view.center,
     // Each zoom level halves the map, so a picture 4 times smaller shows the same area 2 levels out.
-    zoom: view.zoom - Math.log2(SHRINK),
+    // Never 0 or less: Mapbox's package takes 0 as "not given" and uses 16.
+    zoom: Math.max(view.zoom - Math.log2(SHRINK), 0.01),
     bearing: view.bearing,
     pitch: view.pitch,
-    width: Math.round(screenWidth / SHRINK),
-    height: Math.round(screenHeight / SHRINK),
+    width: Math.round(screenWidth / SHRINK) * ratio,
+    height: Math.round(screenHeight / SHRINK) * ratio,
   };
+}
+
+/** Whether the camera is still where it was. */
+export function sameView(a: MapViewpoint | null, b: MapViewpoint): boolean {
+  if (!a) return false;
+  const near = (x: number, y: number, by: number) => Math.abs(x - y) < by;
+  return (
+    near(a.center[0], b.center[0], 1e-6) &&
+    near(a.center[1], b.center[1], 1e-6) &&
+    near(a.zoom, b.zoom, 1e-3) &&
+    near(a.bearing, b.bearing, 0.1) &&
+    near(a.pitch, b.pitch, 0.1)
+  );
 }
 
 type CacheFile = { name: string; modified: number };
 
 export const isPicture = (name: string) => /^BitmapUtils.*\.png$/.test(name);
 
-/** MapLibre saves each picture as a new file in the cache folder and never removes it. These are
+/** Mapbox saves each picture as a new file in the cache folder and never removes it. These are
  * the ones that can go: older than the one on screen. A newer one is about to be shown. */
 export function oldPictures(files: CacheFile[], keepUri: string): string[] {
   const keep = files.find((f) => f.name === keepUri.slice(keepUri.lastIndexOf("/") + 1));
@@ -37,10 +54,4 @@ export function oldPictures(files: CacheFile[], keepUri: string): string[] {
 export function newestPicture(files: CacheFile[]): string | null {
   const pictures = files.filter((f) => isPicture(f.name)).sort((a, b) => b.modified - a.modified);
   return pictures[0]?.name ?? null;
-}
-
-/** MapLibre's log message that its credit line doesn't fit on the small picture. Not a fault: the
- * Map page shows the credit. */
-export function isPictureCreditNote(message: string): boolean {
-  return message.includes("Could not generate attribution for snapshot");
 }
