@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CIRCLE, barPath, notch } from "../src/components/tabBarShape.ts";
+import { BAR_RADIUS, CIRCLE, barLens, barPath, circlePath, notch, roundLens } from "../src/components/tabBarShape.ts";
 
 const close = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-6, `${a} ≈ ${b}`);
 
@@ -24,4 +24,17 @@ test("barPath is one closed shape: rounded corners, then the dip in the top edge
   assert.match(d, /Z$/);
   // Corner arcs (4), fillet arcs (2) and the dip arc (1).
   assert.equal((d.match(/ A /g) ?? []).length, 7);
+});
+
+test("the bent edge follows the bar's own shape, and a round button has no dip", () => {
+  const [radius, depth, bend, x, y, r, fillet] = barLens(328);
+  const n = notch(328);
+  assert.equal(radius, BAR_RADIUS);
+  assert.deepEqual([x, r, fillet], [n.cx, CIRCLE.r + CIRCLE.gap, CIRCLE.fillet]);
+  close(y + r, n.bottom);
+  assert.deepEqual(roundLens(25), [25, depth, bend, 0, 0, 0, 0]);
+});
+
+test("circlePath fills its box", () => {
+  assert.equal(circlePath(25), "M 0 25 A 25 25 0 1 1 50 25 A 25 25 0 1 1 0 25 Z");
 });

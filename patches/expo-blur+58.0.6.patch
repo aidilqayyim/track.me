@@ -1,8 +1,59 @@
+diff --git a/node_modules/expo-blur/android/src/main/java/expo/modules/blur/BlurModule.kt b/node_modules/expo-blur/android/src/main/java/expo/modules/blur/BlurModule.kt
+index 9a6fc1c..f5b2797 100644
+--- a/node_modules/expo-blur/android/src/main/java/expo/modules/blur/BlurModule.kt
++++ b/node_modules/expo-blur/android/src/main/java/expo/modules/blur/BlurModule.kt
+@@ -32,6 +32,11 @@ class BlurModule : Module() {
+         view.setBorderRadii(borderRadii ?: FloatArray(8))
+       }
+ 
++      // Track.Me patch: bends the picture at the glass's edge (see GlassLens.kt).
++      Prop("lens") { view: ExpoBlurView, lens: FloatArray? ->
++        view.setLens(lens)
++      }
++
+       Prop("blurMethod") { view: ExpoBlurView, blurMethod: BlurMethod ->
+         view.setBlurMethod(blurMethod)
+       }
 diff --git a/node_modules/expo-blur/android/src/main/java/expo/modules/blur/ExpoBlurView.kt b/node_modules/expo-blur/android/src/main/java/expo/modules/blur/ExpoBlurView.kt
-index 213c076..792232d 100644
+index 213c076..38b5780 100644
 --- a/node_modules/expo-blur/android/src/main/java/expo/modules/blur/ExpoBlurView.kt
 +++ b/node_modules/expo-blur/android/src/main/java/expo/modules/blur/ExpoBlurView.kt
-@@ -204,7 +204,8 @@ class ExpoBlurView(context: Context, appContext: AppContext) : ExpoView(context,
+@@ -38,6 +38,7 @@ class ExpoBlurView(context: Context, appContext: AppContext) : ExpoView(context,
+   private val clippingRect = RectF()
+   private var borderRadii = FloatArray(8)
+   private var needsClippingPathUpdate = true
++  private var lens: FloatArray? = null
+ 
+   private val blurView = BlurView(context).also {
+     it.layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
+@@ -57,6 +58,18 @@ class ExpoBlurView(context: Context, appContext: AppContext) : ExpoView(context,
+     invalidate()
+   }
+ 
++  // Track.Me patch: bends the picture at the glass's edge (see GlassLens.kt).
++  fun setLens(lens: FloatArray?) {
++    this.lens = lens
++    applyLens()
++  }
++
++  private fun applyLens() {
++    if (Build.VERSION.SDK_INT >= 33) {
++      GlassLens.apply(blurView, lens, width.toFloat(), height.toFloat(), resources.displayMetrics.density)
++    }
++  }
++
+   fun setBlurTargetId(blurTargetId: Int?) {
+     if (blurTargetId == this.blurTargetId) {
+       return
+@@ -176,6 +189,7 @@ class ExpoBlurView(context: Context, appContext: AppContext) : ExpoView(context,
+   override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+     super.onSizeChanged(w, h, oldw, oldh)
+     needsClippingPathUpdate = true
++    applyLens()
+   }
+ 
+   override fun draw(canvas: Canvas) {
+@@ -204,7 +218,8 @@ class ExpoBlurView(context: Context, appContext: AppContext) : ExpoView(context,
      val dimezisBlurTarget = blurTarget?.blurTargetView
        ?: throw BlurViewConfigurationException("The BlurView targeting blur target with id: $blurTargetId couldn't find the target")
  
@@ -12,3 +63,127 @@ index 213c076..792232d 100644
        .setFrameClearDrawable(decorView.background)
        .setBlurRadius(blurRadius / blurReduction)
  
+diff --git a/node_modules/expo-blur/android/src/main/java/expo/modules/blur/GlassLens.kt b/node_modules/expo-blur/android/src/main/java/expo/modules/blur/GlassLens.kt
+new file mode 100644
+index 0000000..2ca2014
+--- /dev/null
++++ b/node_modules/expo-blur/android/src/main/java/expo/modules/blur/GlassLens.kt
+@@ -0,0 +1,81 @@
++package expo.modules.blur
++
++import android.graphics.RenderEffect
++import android.graphics.RuntimeShader
++import android.util.Log
++import android.view.View
++import androidx.annotation.RequiresApi
++
++/**
++ * Track.Me patch: bends the picture near the edge of the glass, as a thick, rounded edge would.
++ * Android 13 and newer only; older phones show the glass without it.
++ */
++@RequiresApi(33)
++internal object GlassLens {
++  // The shape is a rounded rectangle, with an optional round dip cut out of it.
++  private const val SHADER = """
++    uniform shader content;
++    uniform float2 size;
++    uniform float radius;
++    uniform float depth;
++    uniform float bend;
++    uniform float3 dip;
++    uniform float fillet;
++
++    // Distance to the glass's edge: negative inside.
++    float edge(float2 p) {
++      float2 q = abs(p - size * 0.5) - size * 0.5 + radius;
++      float d = length(max(q, float2(0.0))) + min(max(q.x, q.y), 0.0) - radius;
++      if (dip.z > 0.0) {
++        float c = dip.z - length(p - dip.xy);
++        float h = max(fillet - abs(d - c), 0.0) / fillet;
++        d = max(d, c) + h * h * fillet * 0.25;
++      }
++      return d;
++    }
++
++    float2 inside(float2 p) {
++      return clamp(p, float2(0.5), size - 0.5);
++    }
++
++    half4 main(float2 p) {
++      float t = clamp(1.0 + edge(p) / depth, 0.0, 1.0);
++      if (t <= 0.0) return content.eval(p);
++      float2 g = float2(
++        edge(p + float2(1.0, 0.0)) - edge(p - float2(1.0, 0.0)),
++        edge(p + float2(0.0, 1.0)) - edge(p - float2(0.0, 1.0)));
++      float len = length(g);
++      if (len < 0.001) return content.eval(p);
++      // A round edge: flat where it starts, steepest at the rim.
++      float2 shift = g / len * bend * (1.0 - sqrt(1.0 - t * t));
++      half4 mid = content.eval(inside(p - shift));
++      // Colours split very slightly, as in real glass.
++      half red = content.eval(inside(p - shift * 0.94)).r;
++      half blue = content.eval(inside(p - shift * 1.06)).b;
++      return half4(red, mid.g, blue, mid.a);
++    }
++  """
++
++  /** `lens`, in dp: corner radius, depth of the bent edge, how far it bends, dip x, y, radius, fillet. */
++  fun apply(view: View, lens: FloatArray?, width: Float, height: Float, density: Float) {
++    if (lens == null || lens.size < 7 || width <= 0f || height <= 0f) {
++      view.setRenderEffect(null)
++      return
++    }
++    try {
++      val px = FloatArray(7) { lens[it] * density }
++      val shader = RuntimeShader(SHADER)
++      shader.setFloatUniform("size", width, height)
++      shader.setFloatUniform("radius", px[0])
++      shader.setFloatUniform("depth", px[1].coerceAtLeast(1f))
++      shader.setFloatUniform("bend", px[2])
++      shader.setFloatUniform("dip", px[3], px[4], px[5])
++      shader.setFloatUniform("fillet", px[6].coerceAtLeast(1f))
++      view.setRenderEffect(RenderEffect.createRuntimeShaderEffect(shader, "content"))
++    } catch (e: RuntimeException) {
++      // The glass still works without the bend.
++      Log.w("GlassLens", "The glass can't bend on this phone", e)
++      view.setRenderEffect(null)
++    }
++  }
++}
+diff --git a/node_modules/expo-blur/build/BlurView.js b/node_modules/expo-blur/build/BlurView.js
+index 14dd855..198cd8d 100644
+--- a/node_modules/expo-blur/build/BlurView.js
++++ b/node_modules/expo-blur/build/BlurView.js
+@@ -66,7 +66,7 @@ export default class BlurView extends React.Component {
+         return providedMethod ?? 'none';
+     }
+     render() {
+-        const { tint = 'default', intensity = 50, blurReductionFactor = 4, style, children, ...props } = this.props;
++        const { tint = 'default', intensity = 50, blurReductionFactor = 4, lens, style, children, ...props } = this.props;
+         const nativeBlurViewRadiusStyle = getNativeBlurViewRadiusStyle(style);
+         const nativeBlurViewStyle = nativeBlurViewRadiusStyle ? [
+             StyleSheet.absoluteFill,
+@@ -84,6 +84,7 @@ export default class BlurView extends React.Component {
+             children: [
+                 /*#__PURE__*/ _jsx(NativeBlurView, {
+                     ...androidBlurViewProps,
++                    lens: lens,
+                     blurTargetId: this.state.blurTargetId,
+                     ref: this.blurViewRef,
+                     tint: tint,
+diff --git a/node_modules/expo-blur/build/BlurView.types.d.ts b/node_modules/expo-blur/build/BlurView.types.d.ts
+index 8d36277..0da7b6c 100644
+--- a/node_modules/expo-blur/build/BlurView.types.d.ts
++++ b/node_modules/expo-blur/build/BlurView.types.d.ts
+@@ -66,6 +66,11 @@ export type BlurViewProps = {
+      * @platform android
+      */
+     blurMethod?: BlurMethod;
++    /**
++     * Track.Me patch: bends the picture at the glass's edge (Android 13 and newer). In dp: corner
++     * radius, depth of the bent edge, how far it bends, then the dip's x, y, radius and fillet.
++     */
++    lens?: number[];
+ } & ViewProps;
+ export type BlurTargetViewProps = {
+     ref?: Ref<ComponentRef<typeof View>>;

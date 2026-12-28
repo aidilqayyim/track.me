@@ -15,16 +15,16 @@ import {
   type ReactElement,
 } from "react";
 import { Animated, Keyboard, Pressable, StyleSheet, View, type ViewProps } from "react-native";
-import Svg, { Circle, Defs, FeGaussianBlur, Filter, G, LinearGradient, Path, Stop } from "react-native-svg";
+import Svg, { Circle, Defs, FeGaussianBlur, Filter, G, Path } from "react-native-svg";
 import { Fade } from "@/components/ui/Fade";
-import { CircleFace, GLASS_MAP, GLASS_PAGE, type BlurTarget } from "@/components/ui/Glass";
+import { CircleFace, GLASS_MAP, GLASS_PAGE, GlassLight, type BlurTarget } from "@/components/ui/Glass";
 import { Icon } from "@/components/ui/Icon";
 import { TAB_BAR_HEIGHT, TAB_BAR_MARGIN, useTabBarBottom } from "@/components/ui/layout";
 import { EASE, MOVE_MS } from "@/components/ui/motion";
 import { PressableScale } from "@/components/ui/PressableScale";
 import { colors } from "@/components/ui/theme";
 import { useReduceMotion } from "@/components/ui/useReduceMotion";
-import { CIRCLE, barPath } from "@/components/tabBarShape";
+import { CIRCLE, barLens, barPath, roundLens } from "@/components/tabBarShape";
 import { useChat } from "@/context/ChatContext";
 import { TABS, activeTab, barVisible, lineMove } from "@/lib/nav/tabs";
 
@@ -65,6 +65,8 @@ export function TabBar({ blurTarget }: Props) {
   const position = useRef(new Animated.Value(index)).current;
   const lineOpacity = useRef(new Animated.Value(index === MAP_INDEX ? 0 : 1)).current;
   const lineAt = useRef(index);
+  // The line stretches a little while it slides (user, 2026-12-28: only a little), and is itself again when it stops.
+  const stretch = useRef(new Animated.Value(0)).current;
   // The glass links to what it blurs only when it first appears, so wait one frame until the
   // screens behind it exist.
   const [glassReady, setGlassReady] = useState(false);
@@ -86,9 +88,16 @@ export function TabBar({ blurTarget }: Props) {
     if (move === "fade-in") {
       lineOpacity.setValue(0);
       position.setValue(target);
-    } else to(position, target);
+    } else {
+      to(position, target);
+      if (!reduceMotion) {
+        const half = (toValue: number) =>
+          Animated.timing(stretch, { toValue, duration: MOVE_MS / 2, easing: EASE, useNativeDriver: true });
+        Animated.sequence([half(1), half(0)]).start();
+      }
+    }
     to(lineOpacity, 1);
-  }, [target, position, lineOpacity, reduceMotion]);
+  }, [target, position, lineOpacity, stretch, reduceMotion]);
 
   const slot = width / TABS.length;
   const path = width > 0 ? barPath(width, TAB_BAR_HEIGHT) : "";
@@ -124,12 +133,13 @@ export function TabBar({ blurTarget }: Props) {
                   // Blur radius on Android = intensity / blurReductionFactor.
                   intensity={glass.intensity}
                   blurReductionFactor={glass.reduction}
+                  lens={barLens(width)}
                   tint="default"
                   style={StyleSheet.absoluteFill}
                 />
               )}
             </MaskedView>
-            <GlassFace width={width} path={path} sheen={glass.sheen} />
+            <GlassLight path={path} width={width} height={TAB_BAR_HEIGHT} sheen={glass.sheen} />
             <Animated.View
               pointerEvents="none"
               style={[
@@ -144,6 +154,8 @@ export function TabBar({ blurTarget }: Props) {
                         extrapolate: "clamp",
                       }),
                     },
+                    { scaleX: stretch.interpolate({ inputRange: [0, 1], outputRange: [1, 1.3] }) },
+                    { scaleY: stretch.interpolate({ inputRange: [0, 1], outputRange: [1, 0.9] }) },
                   ],
                 },
               ]}
@@ -242,6 +254,7 @@ function MapButton({ label, selected, solid, blurTarget, onPress }: MapButtonPro
               blurMethod="dimezisBlurViewSdk31Plus"
               intensity={GLASS_PAGE.intensity}
               blurReductionFactor={GLASS_PAGE.reduction}
+              lens={CIRCLE_LENS}
               tint="default"
               style={StyleSheet.absoluteFill}
             />
@@ -268,6 +281,7 @@ function MapButton({ label, selected, solid, blurTarget, onPress }: MapButtonPro
 }
 
 const MAP_ICON = 28;
+const CIRCLE_LENS = roundLens(CIRCLE.r);
 // The solid Map circle's blue while held: a shade darker than `info`.
 const INFO_PRESSED = "#1d4ed8";
 
@@ -291,23 +305,6 @@ function BarShadow({ width, path }: { width: number; path: string }) {
       <G transform={`translate(${SHADOW_PAD} ${SHADOW_PAD + 8})`}>
         <Path d={path} fill="#000" fillOpacity={0.16} filter="url(#barShadow)" />
       </G>
-    </Svg>
-  );
-}
-
-/** Light on the glass (bright at the top, clear in the middle, a faint glow at the bottom),
- * following the dip. No outline (user, 2026-12-28). */
-function GlassFace({ width, path, sheen }: { width: number; path: string; sheen: number }) {
-  return (
-    <Svg pointerEvents="none" width={width} height={TAB_BAR_HEIGHT} style={{ position: "absolute", left: 0, top: 0 }}>
-      <Defs>
-        <LinearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">
-          <Stop offset="0" stopColor="#ffffff" stopOpacity={sheen} />
-          <Stop offset="0.45" stopColor="#ffffff" stopOpacity={sheen * 0.12} />
-          <Stop offset="1" stopColor="#ffffff" stopOpacity={sheen * 0.35} />
-        </LinearGradient>
-      </Defs>
-      <Path d={path} fill="url(#sheen)" />
     </Svg>
   );
 }

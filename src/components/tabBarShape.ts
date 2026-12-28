@@ -23,6 +23,28 @@ export function notch(width: number): Notch {
   return { cx, leftX: cx - d, rightX: cx + d, joinLeft: join(-1), joinRight: join(1), bottom: cy + r };
 }
 
+/** How the glass bends what is behind its edge (patches/expo-blur, Android 13 and newer), in dp:
+ * corner radius, depth of the bent edge, how far it bends, then the dip's x, y, radius and fillet. */
+export type Lens = [number, number, number, number, number, number, number];
+
+const LENS_DEPTH = 20;
+const LENS_BEND = 26;
+
+export const roundLens = (radius: number): Lens => [radius, LENS_DEPTH, LENS_BEND, 0, 0, 0, 0];
+
+export const barLens = (width: number): Lens => [
+  BAR_RADIUS,
+  LENS_DEPTH,
+  LENS_BEND,
+  width / 2,
+  CIRCLE.cy,
+  CIRCLE.r + CIRCLE.gap,
+  CIRCLE.fillet,
+];
+
+/** SVG path of a circle that fills a box of twice its radius. */
+export const circlePath = (r: number) => `M 0 ${r} A ${r} ${r} 0 1 1 ${r * 2} ${r} A ${r} ${r} 0 1 1 0 ${r} Z`;
+
 const f = (n: number) => n.toFixed(2);
 
 /** SVG path of the whole bar. */
